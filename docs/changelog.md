@@ -6,7 +6,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/) conventions
 
 ---
 
-## [Unreleased]
+## [1.5.1] - 2026-12-10
+
+A patch release. It clears the open `filelock` advisories in the CI lockfile and fixes one user-visible regression from a dependency: with pyotp 2.12.4 or later, which a fresh `pip install "passclip[otp]"` now resolves to, `otp` printed an `InsecureSecretWarning` on every code. The `otp` and `all` extras now require `pyotp>=2.12.4`; nothing else about how Passclip behaves has changed.
 
 ### Security
 
@@ -21,7 +23,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/) conventions
 
 ### Dependencies and tooling
 
-- `pyotp` 2.10.0 → 2.12.5, and the `otp`/`all` extras floor goes from `pyotp>=2.9` to `pyotp>=2.12.4`. pyotp 2.12.0 to 2.12.2 reject 80-bit seeds outright, which breaks `otp` for most real accounts, and 2.12.3 reports weak secrets through the `pyotp.otp` logger, which the warnings filter does not catch. pyotp now validates the secret in the constructor; Passclip already builds and uses the TOTP object inside the same `try`, so bad secrets still produce an error message, not a traceback.
+- `pyotp` 2.10.0 → 2.12.5, and the `otp`/`all` extras floor goes from `pyotp>=2.9` to `pyotp>=2.12.4`. pyotp 2.12.0 to 2.12.2 reject 80-bit seeds outright, which breaks `otp` for many real accounts, and 2.12.3 reports weak secrets through the `pyotp.otp` logger, which the warnings filter does not catch. pyotp now validates the secret in the constructor; Passclip already builds and uses the TOTP object inside the same `try`, so bad secrets still produce an error message, not a traceback.
 - `cryptography` 50.0.2 → 51.0.1. No advisory and no change to the `AESGCM`, `PBKDF2HMAC` or `hashes.SHA256` APIs Passclip uses; wheels are now built against OpenSSL 4.1.1. Vault files written under 50.x and 51.x open on either. The runtime floor stays at `cryptography>=50.0.0`. 51.0.0 was skipped for its two Fernet regressions, fixed in 51.0.1.
 - `pytest` 9.1.1 → 9.2.0, `pip` 26.2.2 → 26.3.1 (skipping 26.3, which fails with an import error on no-op installs over legacy `.egg-info` metadata, pypa/pip#14483), and transitive pins (`cachecontrol`, `certifi`, `charset-normalizer`, `cyclonedx-python-lib`, `idna`, `markdown-it-py`, `msgpack`, `packaging`, `platformdirs`, `py-serializable`) regenerated in the same resolution.
 - `github/codeql-action/upload-sarif` 4.39.1 → 4.39.6, pinned to its commit SHA. The other pinned actions, Gitleaks 8.30.1 and Credactor 2.7.5 are already the latest releases.
