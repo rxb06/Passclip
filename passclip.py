@@ -28,7 +28,7 @@ Shell shortcuts (inside the interactive shell):
   o gmail                           # Copy OTP code (fuzzy)
 """
 
-__version__ = "1.5.0"
+__version__ = "1.5.1"
 
 import argparse
 import cmd
@@ -782,13 +782,23 @@ def _extract_otp_secret(data: dict[str, str]) -> str | None:
 
 def _make_totp(secret: str):
     """Build a pyotp TOTP from either a raw base32 secret or an otpauth:// URI."""
+    import warnings
+
     import pyotp
 
-    otp = (
-        pyotp.parse_uri(secret)
-        if secret.startswith("otpauth://")
-        else pyotp.TOTP(secret.upper().replace(" ", ""))
-    )
+    # pyotp >= 2.12.4 warns on any secret under 128 bits, but many services
+    # (GitHub among them) issue 80-bit, 16-character seeds and the user cannot
+    # change that, so the warning would only add noise to stderr on every code. Older pyotp
+    # has no such class; the getattr keeps the filter a no-op there.
+    insecure = getattr(pyotp, "InsecureSecretWarning", None)
+    with warnings.catch_warnings():
+        if insecure is not None:
+            warnings.simplefilter("ignore", insecure)
+        otp = (
+            pyotp.parse_uri(secret)
+            if secret.startswith("otpauth://")
+            else pyotp.TOTP(secret.upper().replace(" ", ""))
+        )
     # parse_uri also returns HOTP objects, which have no .now() — reject them
     # here rather than as an AttributeError traceback at code-generation time.
     if not isinstance(otp, pyotp.TOTP):
@@ -1167,8 +1177,8 @@ def cmd_otp(entry: str | None = None) -> None:
         )
         return
 
-    # .now() must be inside the try: pyotp is lazy and does not touch the
-    # secret until then, so a bad secret raises here, not in the constructor.
+    # Construction and .now() both stay inside the try: depending on the pyotp
+    # version, a bad secret raises in the constructor or only at .now().
     try:
         code = _make_totp(secret).now()
     except Exception as e:
@@ -1201,8 +1211,8 @@ def _validate_otp_secret(secret: str) -> str | None:
             base64.b32decode(cleaned + "=" * (-len(cleaned) % 8), casefold=True)
         except ValueError:  # binascii.Error is a ValueError subclass
             return "OTP secret is not valid base32."
-    # The real test is whether it can produce a code — pyotp is lazy, so a
-    # constructor that succeeds proves nothing.
+    # The real test is whether it can produce a code: older pyotp is lazy, so a
+    # constructor that succeeds proves nothing there.
     try:
         _make_totp(secret).now()
     except Exception as e:

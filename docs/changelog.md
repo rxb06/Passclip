@@ -6,13 +6,31 @@ This project follows [Keep a Changelog](https://keepachangelog.com/) conventions
 
 ---
 
-## [Unreleased]
+## [1.5.1] - 2026-12-10
+
+A patch release. It clears the open `filelock` advisories in the CI lockfile and fixes one user-visible regression from a dependency: with pyotp 2.12.4 or later, which a fresh `pip install "passclip[otp]"` now resolves to, `otp` printed an `InsecureSecretWarning` on every code. The `otp` and `all` extras now require `pyotp>=2.12.4`; nothing else about how Passclip behaves has changed.
+
+### Security
+
+- **`filelock` 4.2.4 → 4.4.2** in the CI lockfile. 4.2.4 is inside GHSA-386w-3w6q-9c53 (fixed in 4.2.12) and the batch fixed in 4.3.0, among them GHSA-22wc-j8c9-7gxg, GHSA-fmp2-7mgr-gp5h, GHSA-c7vg-7rqj-fjhq and GHSA-cx2x-xp53-fq3w. 4.4.2 also carries the later security fixes from 4.3.3 (Unix `FileLock` symlink probe) and 4.4.2 (`SoftReadWriteLock`), which have no advisory IDs yet. `filelock` only reaches CI through `pip-audit`'s `cachecontrol[filecache]` cache; Passclip itself never imports it.
+- `requirements-ci.in` now carries explicit floors for the transitive packages that have had advisories (`filelock>=4.3.0`, `certifi>=2026.10.18` for GHSA-6q48-6c7w-9gw2, `msgpack>=1.2.3` for GHSA-j586-36cw-2gc2) and raises `setuptools` to `>=84.1.0` for GHSA-xmj3-9gf7-h52w, so a future re-resolve cannot walk any of them back into a vulnerable range. The pins were already past those fixes, as they were for the older `filelock` advisories fixed in 4.2.1 and earlier.
+
+`pip-audit` reports no known vulnerabilities against the regenerated lockfile.
+
+### Fixed
+
+- **`otp` printed `InsecureSecretWarning: Loaded a 80-bit OTP secret` on every code** with pyotp 2.12.4 and later. Many services (GitHub among them) issue 80-bit, 16-character seeds and the user has no way to change that, so the warning is filtered inside `_make_totp`. Nothing else about pyotp's validation is relaxed.
 
 ### Dependencies and tooling
 
+- `pyotp` 2.10.0 → 2.12.5, and the `otp`/`all` extras floor goes from `pyotp>=2.9` to `pyotp>=2.12.4`. pyotp 2.12.0 to 2.12.2 reject 80-bit seeds outright, which breaks `otp` for many real accounts, and 2.12.3 reports weak secrets through the `pyotp.otp` logger, which the warnings filter does not catch. pyotp now validates the secret in the constructor; Passclip already builds and uses the TOTP object inside the same `try`, so bad secrets still produce an error message, not a traceback.
+- `cryptography` 50.0.2 → 51.0.1. No advisory and no change to the `AESGCM`, `PBKDF2HMAC` or `hashes.SHA256` APIs Passclip uses; wheels are now built against OpenSSL 4.1.1. Vault files written under 50.x and 51.x open on either. The runtime floor stays at `cryptography>=50.0.0`. 51.0.0 was skipped for its two Fernet regressions, fixed in 51.0.1.
+- `pytest` 9.1.1 → 9.2.0, `pip` 26.2.2 → 26.3.1 (skipping 26.3, which fails with an import error on no-op installs over legacy `.egg-info` metadata, pypa/pip#14483), and transitive pins (`cachecontrol`, `certifi`, `charset-normalizer`, `cyclonedx-python-lib`, `idna`, `markdown-it-py`, `msgpack`, `packaging`, `platformdirs`, `py-serializable`) regenerated in the same resolution.
+- `github/codeql-action/upload-sarif` 4.39.1 → 4.39.6, pinned to its commit SHA. The other pinned actions, Gitleaks 8.30.1 and Credactor 2.7.5 are already the latest releases.
+- `SECURITY.md` version guidance updated to the real floors: `cryptography` 50.0+ and `pyotp` 2.12.4+.
 - `credactor` 2.7.4 → 2.7.5, a hardening release (report masking, CI gate exit codes, safer ingestion of external scanner reports). The pre-commit hook rev and the README and `docs/integration.md` snippets move with it.
 - The CI credential scan now runs Gitleaks 8.30.1 alongside Credactor. Gitleaks writes a JSON report to the runner temp directory and Credactor gates on its own findings plus the ingested ones (`--from-gitleaks`), still uploading one SARIF to Code Scanning. Gitleaks is installed from the release tarball and checked against a pinned SHA-256. `.gitleaks.toml` allowlists the fake `sk_live_abc123` Stripe key used in the docs, scoped to `docs/*.md`.
-- `ruff` 0.17.0 → 0.17.2 with the pre-commit hook rev moved to the matching commit; the `dev` extra floor goes to `ruff>=0.17` to match CI. `setuptools` 84.0.0 → 84.2.1, `pip` 26.2.1 → 26.2.2, and transitive pins (`certifi`, `charset-normalizer`, `filelock`, `iniconfig`, `msgpack`, `platformdirs`, `pluggy`, `pycparser`, `pyparsing`, `tomli`) regenerated in one resolution.
+- `ruff` 0.17.0 → 0.17.7 with the pre-commit hook rev moved to the matching commit; the `dev` extra floor and `requirements-ci.in` go to `ruff>=0.17` to match CI. `setuptools` 84.0.0 → 84.2.1, `pip` 26.2.1 → 26.2.2, and transitive pins (`certifi`, `charset-normalizer`, `filelock`, `iniconfig`, `msgpack`, `platformdirs`, `pluggy`, `pycparser`, `pyparsing`, `tomli`) regenerated in one resolution.
 - `actions/setup-python` 7.0.0 → 7.1.0, `github/codeql-action/upload-sarif` 4.38.3 → 4.39.1, `pypa/gh-action-pypi-publish` 1.14.2 → 1.14.3, all pinned to commit SHAs.
 
 ---

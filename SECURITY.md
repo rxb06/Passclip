@@ -140,9 +140,9 @@ Passclip's security depends on these external tools and libraries:
 |---|---|---|
 | `gpg` (GnuPG) | Encryption of all password entries | Use 2.2+ (avoid 1.x) |
 | `pass` | Password store management | 1.7+ |
-| `cryptography` (Python) | AES-256-GCM for vault export/import | 41.0+ |
+| `cryptography` (Python) | AES-256-GCM for vault export/import | 50.0+ |
 | `rich` (Python) | Terminal output only — no security role | Any recent version |
 | `pyperclip` (Python) | Clipboard access | Any recent version |
-| `pyotp` (Python) | TOTP code generation | Any recent version |
+| `pyotp` (Python) | TOTP code generation | 2.12.4+ |
 
 Keep these updated. In particular, `gnupg` and `cryptography` should be kept current for security patches.
