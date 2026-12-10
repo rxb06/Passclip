@@ -3,17 +3,26 @@
 # (Python floor is >=3.11, so tomli and exceptiongroup are stdlib — no backports needed.)
 build
 pytest>=9.0
-ruff>=0.16
+ruff>=0.17
 rich>=15.0
 cryptography>=50.0.0
 pyperclip>=1.11
-pyotp>=2.9
+pyotp>=2.12.4
 credactor>=2.7.5
 # Build backend, pinned + hashed so `python -m build --no-isolation` never
 # pulls an unverified setuptools at release time (supply-chain: M7)
-setuptools>=83.0
+setuptools>=84.1.0  # GHSA-xmj3-9gf7-h52w affects everything below 84.1.0
 # Dependency CVE scanner, installed via this hashed lockfile like everything else (L12)
 pip-audit>=2.10
 # pip only gets here as a pip-api dependency; pinned forward past
 # GHSA-qwm4-qh6w-59xr, which affects everything below 26.2.0
 pip>=26.2
+# Transitive pins held at or above their security fixes, so a re-resolve can
+# never walk them back into an advisory range:
+# filelock (via cachecontrol[filecache] for pip-audit): every advisory open
+# against 4.2.4 is fixed by 4.3.0 (e.g. GHSA-22wc-j8c9-7gxg, GHSA-386w-3w6q-9c53)
+filelock>=4.3.0
+# certifi: GHSA-6q48-6c7w-9gw2, emSign roots with compromised intermediates
+certifi>=2026.10.18
+# msgpack (via cachecontrol): GHSA-j586-36cw-2gc2, fixed in 1.2.3
+msgpack>=1.2.3

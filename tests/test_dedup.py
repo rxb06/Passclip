@@ -227,3 +227,14 @@ class TestOtpHelpers:
     def test_make_totp_handles_both_forms(self):
         assert _make_totp(SEED).now().isdigit()
         assert _make_totp(f"otpauth://totp/x?secret={SEED}").now().isdigit()
+
+    def test_make_totp_does_not_warn_on_80_bit_seed(self):
+        # SEED is 80 bits, the size most services issue. pyotp >= 2.12 warns
+        # on anything under 128; that must not reach the user's terminal.
+        import warnings
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            _make_totp(SEED).now()
+            _make_totp(f"otpauth://totp/x?secret={SEED}").now()
+        assert [w for w in caught if "OTP secret" in str(w.message)] == []

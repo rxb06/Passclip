@@ -47,8 +47,11 @@ dependencies = [
 
 [project.optional-dependencies]
 clipboard = ["pyperclip>=1.11"]
-otp = ["pyotp>=2.9"]
-all = ["pyperclip>=1.11", "pyotp>=2.9"]
+# 2.12.0 to 2.12.2 reject the 80-bit seeds many services issue, and 2.12.3
+# reports weak secrets through logging, which the warnings filter in
+# _make_totp does not catch
+otp = ["pyotp>=2.12.4"]
+all = ["pyperclip>=1.11", "pyotp>=2.12.4"]
 dev = ["pytest>=9.0", "ruff>=0.17"]  # keep >= the ruff pin CI uses
 
 [project.scripts]
