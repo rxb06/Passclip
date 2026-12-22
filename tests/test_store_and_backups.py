@@ -1,7 +1,6 @@
-"""Regression tests for the Codex review of the 1.5.0 pull requests.
+"""Regression tests for bugs found while reviewing 1.5.0.
 
-Three of the four were introduced by the 1.5.0 fixes themselves, so each test
-here pins behaviour that a previous fix broke.
+Three of the four came from the 1.5.0 fixes themselves.
 """
 
 import json
