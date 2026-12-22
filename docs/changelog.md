@@ -6,6 +6,21 @@ This project follows [Keep a Changelog](https://keepachangelog.com/) conventions
 
 ---
 
+## [1.5.2] - 2026-12-22
+
+Security fix. Please upgrade.
+
+### Security
+
+- A file named `hmac.py` in the current directory could read a password as you copied it. The background process that clears the clipboard was started with `python -c`, and Python then looks for modules in the current directory first. Running `passclip` inside a cloned repo with a malicious `hmac.py` was enough. It affects 1.1.1 to 1.5.1. The process now starts with `python -P`, which skips the current directory. If you copied secrets while inside a directory you don't trust, change them.
+- `SECURITY.md` still said 1.3.x was the supported version. It now says 1.5.2.
+
+### Docs
+
+- The CI example in `docs/integration.md` pins Credactor 2.7.5, same as the pre-commit example.
+
+---
+
 ## [1.5.1] - 2026-12-10
 
 A patch release. It clears the open `filelock` advisories in the CI lockfile and fixes one user-visible regression from a dependency: with pyotp 2.12.4 or later, which a fresh `pip install "passclip[otp]"` now resolves to, `otp` printed an `InsecureSecretWarning` on every code. The `otp` and `all` extras now require `pyotp>=2.12.4`; nothing else about how Passclip behaves has changed.
