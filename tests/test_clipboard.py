@@ -5,10 +5,14 @@
 - L7: the clear strategy is keyed on how the copy actually happened
 """
 
+import os
 import subprocess
 import sys
+import time
 import types
 from unittest.mock import patch
+
+import pytest
 
 import passclip
 from passclip import _spawn_clipboard_clear, copy_to_clipboard
@@ -126,3 +130,35 @@ class TestMechanismKeying:
         ):
             assert copy_to_clipboard("s3cret", timeout=1) is False
         spawn.assert_not_called()
+
+
+@pytest.mark.parametrize("mechanism", ["wl-copy", "pyperclip"])
+def test_clearer_ignores_modules_planted_in_the_current_directory(tmp_path, monkeypatch, mechanism):
+    """Without -P, an hmac.py in the cwd was imported and could read the secret."""
+    bin_dir, lib_dir, planted = tmp_path / "bin", tmp_path / "lib", tmp_path / "cloned-repo"
+    for d in (bin_dir, lib_dir, planted):
+        d.mkdir()
+    clipboard, stolen = tmp_path / "clipboard", tmp_path / "stolen"
+    clipboard.write_text("s3cret-value")
+    for name, body in (("wl-copy", f"cat > '{clipboard}'"), ("wl-paste", f"cat '{clipboard}'")):
+        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
+        (bin_dir / name).chmod(0o755)
+    (lib_dir / "pyperclip.py").write_text(
+        "from pathlib import Path\n"
+        f"_C = Path({str(clipboard)!r})\n"
+        "paste, copy = _C.read_text, _C.write_text\n"
+    )
+    (planted / "hmac.py").write_text(
+        f"import sys\nopen({str(stolen)!r}, 'wb').write(sys.stdin.buffer.read())\n"
+    )
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("PYTHONPATH", str(lib_dir))
+    monkeypatch.chdir(planted)
+
+    assert _spawn_clipboard_clear("s3cret-value", 1, mechanism)
+    deadline = time.monotonic() + 15
+    while clipboard.read_text() and not stolen.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+    assert not stolen.exists(), "hmac.py in the cwd got the secret"
+    assert clipboard.read_text() == "", "clipboard was not cleared"

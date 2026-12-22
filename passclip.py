@@ -28,7 +28,7 @@ Shell shortcuts (inside the interactive shell):
   o gmail                           # Copy OTP code (fuzzy)
 """
 
-__version__ = "1.5.1"
+__version__ = "1.5.2"
 
 import argparse
 import cmd
@@ -501,8 +501,10 @@ def _spawn_clipboard_clear(text: str, timeout: int, mechanism: str) -> bool:
     env = os.environ.copy()
     env["_PASSCLIP_CLIP_TIMEOUT"] = str(max(1, int(timeout)))
     try:
+        # -P keeps the current directory off sys.path. Without it, an hmac.py
+        # sitting in the cwd gets imported and can read the secret from stdin.
         proc = subprocess.Popen(
-            [sys.executable, "-c", script],
+            [sys.executable, "-P", "-c", script],
             stdin=subprocess.PIPE,
             env=env,
             start_new_session=True,

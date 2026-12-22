@@ -67,14 +67,14 @@ credential-scan:
       with:
         python-version: "3.13"
     - name: Install credactor
-      run: pip install credactor
+      run: pip install credactor==2.7.5
     - name: Scan for credentials
       run: credactor --ci .
 ```
 
 This fails the build if any hardcoded credentials are found. Use `--format sarif` and upload to GitHub Code Scanning for inline annotations on PRs.
 
-For wider coverage, run [Gitleaks](https://github.com/gitleaks/gitleaks) first and have Credactor gate on both result sets (Credactor 2.7+):
+For wider coverage, run [Gitleaks](https://github.com/gitleaks/gitleaks) first and have Credactor gate on both result sets (Credactor 2.7.5 or later):
 
 ```yaml
     - name: Gitleaks scan
