@@ -50,7 +50,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      security-events: write  # SARIF upload — only this job needs it
+      security-events: write  # for the SARIF upload, only in this job
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -101,7 +101,7 @@ jobs:
         run: |
           pip install --require-hashes -r requirements-ci.txt
           python -m build --no-isolation
-      - name: Audit built artifacts for supply chain attacks
+      - name: Check that the built files match the source
         run: python scripts/audit_wheel.py
       - name: Scan dependencies for known CVEs
         run: pip-audit -r requirements-ci.txt

@@ -28,7 +28,7 @@ jobs:
           pip install --require-hashes -r requirements-ci.txt
           python -m build --no-isolation
 
-      - name: Audit built artifacts for supply chain attacks
+      - name: Check that the built files match the source
         run: python scripts/audit_wheel.py
 
       - name: Publish to PyPI

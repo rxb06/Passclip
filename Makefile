@@ -7,8 +7,8 @@ help: ## Show this help
 install: ## Install passclip
 	pip install .
 
-dev: ## Install with all optional deps for development
-	pip install -e ".[all,dev]"
+dev: ## Install in place, with pytest and ruff
+	pip install -e ".[dev]"
 
 test: ## Run tests
 	python -m pytest tests/ -v
@@ -20,12 +20,12 @@ lint: ## Run ruff linter + format check (same scope as CI)
 fmt: ## Auto-format with ruff
 	ruff format .
 
-scan: ## Scan for hardcoded credentials (dry-run)
+scan: ## Scan for hardcoded credentials (needs: pip install credactor)
 	credactor --dry-run .
 
 clean: ## Remove build artifacts
 	rm -rf build/ dist/ *.egg-info __pycache__ .pytest_cache .ruff_cache
 	find . -name '*.pyc' -delete
 
-build: ## Build package for PyPI
+build: ## Build package for PyPI (needs: pip install build)
 	python -m build

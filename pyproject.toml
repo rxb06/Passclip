@@ -9,7 +9,7 @@ name = "passclip"
 # Version is single-sourced from __version__ in passclip.py (see
 # [tool.setuptools.dynamic]) so `passclip --version` and PyPI can never drift.
 dynamic = ["version"]
-description = "Security-focused CLI for managing secrets in GPG-backed environments. Extends pass with TOTP, AES-256-GCM backups, secure clipboard handling, and runtime secret injection."
+description = "Command line for the password manager pass: copy passwords and one-time codes, undo changes, make backups, import and export CSV."
 readme = "README.md"
 license = "GPL-3.0-only"
 requires-python = ">=3.11"
@@ -40,19 +40,14 @@ classifiers = [
     "Topic :: Security",
     "Topic :: Utilities",
 ]
-dependencies = [
-    "rich>=15.0",
-    "cryptography>=50.0.0",  # floor = current line; no upper bound by policy
-]
+dependencies = []
 
 [project.optional-dependencies]
-clipboard = ["pyperclip>=1.11"]
-# 2.12.0 to 2.12.2 reject the 80-bit seeds many services issue, and 2.12.3
-# reports weak secrets through logging, which the warnings filter in
-# _make_totp does not catch
-otp = ["pyotp>=2.12.4"]
-all = ["pyperclip>=1.11", "pyotp>=2.12.4"]
-dev = ["pytest>=9.0", "ruff>=0.17"]  # keep >= the ruff pin CI uses
+# Empty, so that passclip[all] from old instructions still installs.
+clipboard = []
+otp = []
+all = []
+dev = ["pytest>=9.0", "ruff>=0.17"]  # CI uses the exact versions in requirements-ci.txt
 
 [project.scripts]
 passclip = "passclip:main"

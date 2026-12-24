@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "xsel must not be used in the lab" >&2
+exit 1

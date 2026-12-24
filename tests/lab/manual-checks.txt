@@ -1,0 +1,797 @@
+# What manual.py runs for each statement in docs/manual.md.
+#
+# > a statement, word for word, as it stands in the manual
+# The lines after it are shell, run in a sandbox of its own with the four entries of the
+# manual. They have to end with exit code 0. The helpers (r, h, n, K, ...) are in manual.py.
+# >empty is the same on a machine without a key and a store.
+# - is a statement without a check of its own: advice, something about another machine, or a
+#   command that another check already runs.
+
+>empty GPG opens a window of its own and asks for a passphrase
+new; [ -s /home/lab/passphrase-asked ] || why 'gpg did not ask'
+
+> Copying is tested with a harmless text, which replaces what was in your clipboard.
+printf mine > clipboard; K 0 'passclip setup' '\r' '\r'; h 'Copying works'; [ "$(clip)" != mine ] || why same
+
+> You can run `setup` again at any time.
+a=$(cat .password-store/.gpg-id; pass git log --format=%h); K 0 'passclip setup' '\r' '\r'; is "$a" "$(cat .password-store/.gpg-id; pass git log --format=%h)"
+
+> It needs a terminal.
+r 2 passclip setup; h 'No terminal available'
+
+> `passclip setup --check` changes nothing.
+# GPG itself writes random_seed whenever it runs.
+s() { find .password-store .config .gnupg -type f ! -name 'S.*' ! -name random_seed ! -path '*/.git/index' | sort | xargs md5sum; }
+s >a; r 0 passclip setup --check; s >b; cmp a b || why changed; [ ! -e clipboard ] || why clipboard
+
+> Lines with `!!` are problems
+rm -rf .password-store; r 1 passclip setup --check; h '!!  There is no password store' "    Run 'passclip setup'"
+
+> The exit code is 1 if there is a problem.
+rm -rf .password-store; r 1 passclip setup --check
+
+> copies the password of that entry
+r 0 passclip git; is "$(clip)" 'Xk9#mQ2$vL7!pR4@wN8z'
+
+> It then waits for a key.
+K 124 'passclip git'
+
+> `u` copies the username, `o` the one-time code, `p` the password again, and `s` shows the details.
+K 0 'passclip git' u '\r'; is $(clip) alice; K 0 'passclip git' o '\r'; is $(clip) $(passclip otp --print web/github); K 0 'passclip git' u p '\r'; is $(clip) 'Xk9#mQ2$vL7!pR4@wN8z'; K 0 'passclip git' s '\r'; h 'Strength:'
+
+> Enter ends it.
+K 0 'passclip git' '\r'
+
+> Only the keys that make sense for the entry are offered.
+K 0 'passclip old' '\r'; n 'u username' 'o OTP'; h 's details'
+
+> An option copies something else first
+r 0 passclip git -u; is $(clip) alice
+
+> the username, or the email address if there is no username
+raw m/x 'p\nemail: only@example.com\n'; r 0 passclip m/x -u; is $(clip) only@example.com; r 0 passclip git -u; is $(clip) alice
+
+> | `-o` | the one-time code |
+r 0 passclip git -o; is $(clip) $(passclip otp --print web/github)
+
+> nothing is copied; shows the details with the password hidden
+r 0 passclip git -s; n 'Xk9#'; h '••••'; is "$(clip)" ''
+
+> `r` reveals the password in the details
+K 0 'passclip git -s' r '\r'; h 'Xk9#mQ2$vL7!pR4@wN8z'
+
+> `passclip` alone asks what you are looking for.
+K 0 'passclip' 'git\r' '\r'; h 'Search:' 'web/github: password copied'
+
+> Enter without a word lists the entries.
+K 1 'passclip' '\r' '\r'; h old/forum web/gmail web/github web/helpdesk
+
+> Only names are searched.
+r 1 passclip alice; h 'No entries matching'
+
+> Upper and lower case do not matter.
+r 0 passclip GIT -u; h web/github; r 0 passclip ls GIT; h web/github
+
+> These rules are tried in order
+raw github2/x 'p\n'; raw web/github/old 'p\n'; r 0 passclip web/github -s; h 'web/github'; n 'Multiple'; r 0 passclip github -s; n 'Multiple'
+
+> the full name, as in `web/github`
+raw web/github-work 'p\n'; r 0 passclip web/github -s; h alice
+
+> the last part of the name, as in `github`
+raw web/github-work 'p\n'; r 0 passclip github -s; h alice
+
+> every word appears somewhere in the name, in any order, as in `git web`
+r 0 passclip git web -s; h web/github
+
+> The shortest name comes first and at most 15 are listed.
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17; do cp .password-store/web/gmail.gpg .password-store/many$i.gpg; done; K 1 'passclip many' '\r'; h ' 1  many1' '15  many15' '... and 2 more'; n many16
+
+> If several entries match, you choose.
+K 0 'passclip web' '1\r' '\r'; h 'web/gmail: password copied'
+
+> If nothing matches, you are asked for another word.
+K 0 'passclip zzz' 'git\r' '\r'; h 'Search again' 'web/github: password copied'
+
+> Enter cancels both questions.
+K 1 'passclip zzz' '\r'; h Cancelled; K 1 'passclip web' '\r'; h Cancelled
+
+> To search for a word that is also a command, put `--` in front: `passclip -- run`.
+raw web/run-club 'p\n'; r 0 passclip -- run; h 'web/run-club: password copied'; r 2 passclip -u run; h 'passclip -- run'
+
+> `edit`, `passwd`, `rm` and `otp` search in the same way.
+K 1 'passclip edit git' '\r'; h 'Edit web/github'; K 1 'passclip passwd -g git' 'n\r'; h web/github; K 1 'passclip rm git' 'n\r'; h web/github; r 0 passclip otp git; h web/github
+
+> `cat`, `mv`, `cp` and `run` need the full name.
+r 1 passclip cat github; r 1 passclip mv github x; r 1 passclip cp github x; r 1 passclip run github -- true
+
+> A copied value is cleared after 45 seconds, unless you have copied something else in the meantime.
+passclip config clip_timeout 2 2>/dev/null; r 0 passclip git; [ -n "$(clip)" ] || why empty; sleep 3; is "$(clip)" ''; r 0 passclip git; printf mine >clipboard; sleep 3; is "$(clip)" mine; rm .config/passclip/config.json; r 0 passclip git; h 'clears in 45s'
+
+> A one-time code is cleared two seconds after it expires.
+r 0 passclip otp git; a=$(grep -o 'for [0-9]*' e | cut -c5-); b=$(grep -o 'in [0-9]*' e | cut -c4-); is $((a+2)) $b
+
+> `passclip config clip_timeout 30` changes the 45 seconds.
+r 0 passclip config clip_timeout 30; r 0 passclip git; h 'clears in 30s'
+
+> An entry is text, stored in one encrypted file.
+is "$(gpg -qd .password-store/old/forum.gpg)" hunter2
+
+> The first line is the password.
+raw x/y 'the password\nusername: alice\nurl: https://example.com\notp: JBSWY3DPEHPK3PXP\nany other text\n'
+is "$(passclip cat x/y --field password)" 'the password'; is "$(passclip cat x/y --field url)" https://example.com
+is "$(passclip cat x/y --field notes)" 'any other text'; r 0 passclip otp x/y --print
+
+> A line such as `username: alice` is a field.
+is $(passclip cat web/github -f username) alice
+
+> Everything else is notes.
+raw x/y 'p\nfree\n'; is $(passclip cat x/y -f notes) free
+
+> A field name starts with a letter or digit, has at most 32 characters, and consists of letters, digits, `.`, `_` and `-`.
+a=$(printf 'a%.0s' $(seq 32)); raw x/y "p\nA1.b_c-d: v\n$a: w\n_x: 1\n${a}a: 2\n"
+is $(passclip cat x/y -f A1.b_c-d) v; is $(passclip cat x/y -f $a) w; is "$(passclip cat x/y -f notes)" "$(printf "_x: 1\n${a}a: 2")"
+K 1 'passclip edit x/y --field a:b'; h 'Use letters, digits'
+
+> So is a second password, as in `password: x`.
+raw x/y 'first\npassword: x\n'; is $(passclip cat x/y -f password) first; is "$(passclip cat x/y -f notes)" 'password: x'
+r 0 passclip passwd -g x/y; is "$(clip)" "$(F x/y | head -1)"; is "$(F x/y | tail -1)" 'password: x'
+
+> has a space before the colon and is therefore a note
+raw x/y 'p\nweb site: x\n'; is "$(passclip cat x/y -f notes)" 'web site: x'; r 1 passclip cat x/y -f 'web site'
+
+> If a field is there twice, Passclip uses the last one.
+raw x/y 'p\nusername: a\nusername: b\n'; is $(passclip cat x/y -f username) b
+
+> `pass show` prints the entry as it is.
+raw x/y 'p\nusername: a\nusername: b\n'; is "$(pass show x/y)" "$(printf 'p\nusername: a\nusername: b')"
+
+> Folders are part of the name: `web/github` is the entry `github` in the folder `web`.
+[ -f .password-store/web/github.gpg ] || why 'no such file'
+
+> Names may contain spaces, and then need quotes in the shell.
+raw 'a b/c d' 'p\n'; r 0 passclip cat 'a b/c d'
+
+> They cannot start with `/`, `-` or `.`, cannot contain `..`, and have at most 200 characters.
+a=$(printf 'a%.0s' $(seq 200))
+for x in /x .x a/../b ${a}a; do echo p | passclip add --raw "$x" 2>/dev/null && why "$x accepted"; done
+echo p | passclip add --raw -- -x 2>/dev/null && why '-x accepted'; echo p | passclip add --raw $a 2>/dev/null || why '200 refused'
+
+> These characters are refused: `` ` $ ( ) { } | ; & < > ! \ ``.
+for x in '`' '$' '(' ')' '{' '}' '|' ';' '&' '<' '>' '!' '\'; do echo p | passclip add --raw "a${x}b" 2>/dev/null && why "$x accepted"; done
+for x in '#' '%' '+' ',' '=' '@' '[' ']' '^' '~' "'" '"' '*' '?' ':'; do echo p | passclip add --raw "a${x}b" 2>/dev/null || why "$x refused"; done
+
+> `passclip ls` prints all names, one on each line.
+is "$(passclip ls | wc -l)" 4
+
+> With words, it prints the names that contain all of them.
+is "$(passclip ls web git)" web/github
+
+> A word that ends in `/` has to match from the start of the name.
+r 1 passclip ls eb/; r 0 passclip ls web/
+
+> `find` does the same as `ls`.
+for a in '' git web/; do is "$(passclip ls $a)" "$(passclip find $a)"; done
+
+> If nothing matches, the exit code is 1.
+r 1 passclip ls zzz
+
+> Entries that are links are not listed.
+ln -s web/gmail.gpg .password-store/link.gpg; r 0 passclip ls; n link
+
+> `passclip cat` prints an entry **with its password**.
+r 0 passclip cat web/gmail; h 'Password1!'
+
+> It needs the full name.
+r 1 passclip cat gmail
+
+> Secrets for one-time codes stay hidden.
+r 0 passclip cat web/github; n JBSW
+
+> prints one value and nothing else, also `password`, `otp` and `notes`
+raw x/y 'p\notp: JBSWY3DPEHPK3PXP\nnote\n'; is $(passclip cat x/y -f password) p; is $(passclip cat x/y --field otp) JBSWY3DPEHPK3PXP; is $(passclip cat x/y -f notes) note
+
+> copies the password, or the value of `--field`, and prints nothing of it
+r 0 passclip cat web/github -c; is $(clip) 'Xk9#mQ2$vL7!pR4@wN8z'; n Xk9; [ ! -s o ] || why stdout; r 0 passclip cat web/github --clip -f username; is $(clip) alice; n alice
+
+> `--field otp` prints the secret itself.
+is $(passclip cat web/github --field otp) JBSWY3DPEHPK3PXP
+
+> For a code, use `passclip otp`.
+r 0 passclip otp web/github --print; grep -qE '^[0-9]{6}$' o || why 'no code'
+
+> Without a name, `add` asks for one.
+K 0 'passclip add' 'a/b\r' '\r' '\r' '\r' '\r'; h 'Name:' "Saved 'a/b'"
+
+> A password that you type is not shown and is asked for only once.
+K 0 'passclip add a/b' '\r' 'typed-secret\r' '\r'; n typed-secret; is "$(F a/b)" typed-secret; is $(grep -c 'Password (' o) 1
+
+> It is not copied after saving
+K 0 'passclip add a/b' '\r' 'typed-secret\r' '\r'; is "$(clip)" ''
+
+> check it with `passclip shop/books -s` and `r`
+raw shop/books 'typed\n'; K 0 'passclip shop/books -s' r '\r'; h typed
+
+> Each press of `n` adds one line of notes.
+K 0 'passclip add a/b' '\r' 'p\r' n 'one\r' n 'two\r' '\r'; is "$(F a/b)" "$(printf 'p\none\ntwo')"
+
+> A line such as `PIN: 1` becomes a field.
+K 0 'passclip add a/b' '\r' 'p\r' n 'PIN: 1\r' '\r'; is $(passclip cat a/b -f pin) 1
+
+> If you have filled in that field already, as with `username: x`, the line gets `- ` in front and stays a note.
+K 0 'passclip add a/b' 'al\r' 'p\r' n 'username: x\r' '\r'; is $(passclip cat a/b -f username) al; is "$(passclip cat a/b -f notes)" '- username: x'
+
+> If the entry exists, you are asked before it is replaced.
+K 1 'passclip add web/gmail' 'n\r'; h 'already exists. Replace?'
+
+> Replacing drops all of its old fields.
+K 0 'passclip add web/github' 'y\r' '\r' 'p\r' '\r'; is "$(F web/github)" p
+
+> `--raw` reads the whole entry from stdin, in the format shown above.
+printf 'p\nusername: x\nfree\n' | passclip add --raw a/b 2>/dev/null; is "$(F a/b)" "$(printf 'p\nusername: x\nfree')"
+
+> It does not replace an existing entry unless you add `--force`
+echo new | passclip add --raw old/forum 2>/dev/null && why replaced; is $(F old/forum) hunter2; echo new | passclip add --raw --force old/forum 2>/dev/null; is $(F old/forum) new
+
+> Press one of the keys and type the new value.
+K 0 'passclip edit gmail' u 'new\r'; is $(passclip cat web/gmail -f username) new; K 0 'passclip edit gmail' l 'https://x.example\r'; is $(passclip cat web/gmail -f url) https://x.example; K 0 'passclip edit gmail' p 'typed\r'; is $(passclip cat web/gmail -f password) typed
+
+> Enter without a value cancels, except for the password, where it generates one.
+K 1 'passclip edit gmail' u '\r'; h Cancelled; K 0 'passclip edit gmail' p '\r'; is $(passclip cat web/gmail -f password | tr -d '\n' | wc -m) 20
+
+> changes this field, or adds it
+K 0 'passclip edit gmail --field email' 'a@example.com\r'; is $(passclip cat web/gmail -f email) a@example.com
+K 0 'passclip edit gmail --field username' 'new\r'; is $(passclip cat web/gmail -f username) new; is $(F web/gmail | wc -l) 3
+
+> `notes` replaces all notes with one line, and asks first if there are several
+raw x/y 'p\nusername: u\none\n'; K 0 'passclip edit x/y --field notes' 'PIN: 1\r'; n Replace; is "$(passclip cat x/y -f notes)" 'PIN: 1'
+raw x/y 'p\nusername: u\none\ntwo\n'; K 1 'passclip edit x/y --field notes' 'n\r'; h '2 lines of notes'; is "$(F x/y | tail -1)" two
+K 0 'passclip edit x/y --field notes' 'y\r' 'new\r'; is "$(passclip cat x/y -f notes)" new; is "$(passclip cat x/y -f username)" u
+
+> opens the whole entry in `$EDITOR`
+printf '#!/bin/sh\necho added: line >> "$1"\n' > /home/lab/bin/ed1; chmod +x /home/lab/bin/ed1; export EDITOR=ed1; K 0 'passclip edit gmail --editor'; is $(passclip cat web/gmail -f added) line
+
+> To remove a field or write several lines of notes, use `--editor`.
+printf '#!/bin/sh\nsed -i "/^username/d; s/^note/one\\\\ntwo/" "$1"\n' >/home/lab/bin/ed1; chmod +x /home/lab/bin/ed1; export EDITOR=ed1
+raw x/y 'p\nusername: u\nnote\n'; K 0 'passclip edit x/y --editor'; is "$(F x/y)" "$(printf 'p\none\ntwo')"
+
+> A line that starts with `otpauth://` holds the secret for one-time codes, and `--field notes` leaves it in place.
+raw x/y 'p\none\notpauth://totp/x?secret=JBSWY3DPEHPK3PXP\n'; r 0 passclip otp x/y --print
+K 0 'passclip edit x/y --field notes' 'new\r'; h Updated; r 0 passclip otp x/y --print; is "$(F x/y)" "$(printf 'p\nnotes: new\notpauth://totp/x?secret=JBSWY3DPEHPK3PXP')"
+
+> `cat --field notes` prints that line, and `run` passes it on in `PASS_NOTES`.
+raw x/y 'p\notpauth://totp/x?secret=JBSWY3DPEHPK3PXP\n'; r 0 passclip cat x/y --field notes; h 'secret=JBSW'; r 0 passclip run x/y -- env; h 'PASS_NOTES=otpauth://'
+
+> `--field otp` and `PASS_OTP` only know a field called `otp`.
+raw x/y 'p\notpauth://totp/x?secret=JBSWY3DPEHPK3PXP\n'; r 1 passclip cat x/y --field otp; r 0 passclip run x/y -- env; n PASS_OTP
+
+> `edit` needs a terminal.
+r 2 passclip edit web/gmail
+
+> changes the password and keeps everything else
+r 0 passclip passwd -g web/github; is "$(F web/github | tail -n +2)" "$(printf 'username: alice\nurl: https://github.com\notp: JBSWY3DPEHPK3PXP')"; [ "$(F web/github | head -1)" != 'Xk9#mQ2$vL7!pR4@wN8z' ] || why same
+
+> It only works on entries that exist.
+r 1 passclip passwd -g no/such; n Saved; r 1 passclip ls no/such
+
+> A new password is copied if it was generated.
+K 0 'passclip passwd helpdesk' '\r'; is "$(clip)" "$(passclip cat web/helpdesk -f password)"; rm clipboard; K 0 'passclip passwd helpdesk' 'typed\r'; is "$(clip)" ''; is $(passclip cat web/helpdesk -f password) typed
+
+> The program never prints it.
+r 0 passclip passwd -g web/gmail; n "$(clip)"
+
+> generates one without asking for a password
+r 0 passclip passwd -g web/gmail; r 0 passclip passwd --generate web/gmail
+
+> the length, at least 8. The default is 20
+r 0 passclip passwd -g web/gmail; is $(passclip cat web/gmail -f password | tr -d '\n' | wc -m) 20; r 0 passclip passwd -g web/gmail --length 8; is $(passclip cat web/gmail -f password | tr -d '\n' | wc -m) 8; r 1 passclip passwd -g web/gmail --length 7
+
+> letters and digits only
+for i in 1 2 3; do r 0 passclip passwd -n web/gmail; passclip cat web/gmail -f password | grep -qE '^[A-Za-z0-9]{20}$' || why symbols; done; r 0 passclip passwd --no-symbols web/gmail
+
+> `--length` and `--no-symbols` imply `-g`.
+r 0 passclip passwd web/gmail --length 32; is $(clip | wc -m) 32; r 0 passclip passwd web/gmail --no-symbols; K 0 'passclip passwd web/gmail --length 12'; n 'New password'
+
+> If you gave only part of the name, you are asked before the password is replaced
+K 1 'passclip passwd -g helpdesk' 'n\r'; is "$(passclip cat web/helpdesk -f password)" 'Password1!'; K 0 'passclip passwd -g web/helpdesk'; n Replace
+
+> If the new name ends in `/` or is an existing folder, the entry or folder goes into it.
+r 0 passclip mv web/gmail new/; h new/gmail; r 0 passclip mv web/github old; h old/github; r 0 passclip mv new old; h old/new/; r 0 passclip cat old/new/gmail
+
+> You are asked before an existing entry is replaced; `-f` or `--force` skips the question.
+K 1 'passclip mv web/gmail web/github' 'n\r'; h 'Replace?'; r 2 passclip mv web/gmail web/github; r 0 passclip mv -f web/gmail web/github; r 0 passclip mv --force web/github web/helpdesk; is $(passclip cat web/helpdesk -f password) 'Password1!'
+
+> `mv` refuses to move an entry or folder to a place that is encrypted to other keys.
+gpg --batch -q --passphrase '' --quick-gen-key 'Bob <bob@example.com>' future-default default never; pass init -p team bob@example.com >/dev/null; K 0 'passclip setup' 'y\r' '\r' '\r'; r 1 passclip mv web/gmail team/; r 1 passclip mv web team; r 0 passclip ls web/; is $(wc -l <o) 3
+
+> `-r` or `--recursive` copies a folder.
+r 0 passclip cp -r web a; r 0 passclip cp --recursive web b; is $(passclip ls b/ | wc -l) 3
+
+> Otherwise `cp` follows the rules of `mv`.
+r 0 passclip cp web/gmail new/; h new/gmail; r 0 passclip cat web/gmail; K 1 'passclip cp web/gmail web/github' 'n\r'; r 0 passclip cp -f web/gmail web/github; r 0 passclip cp --force web/gmail web/github
+
+> `-r` or `--recursive` deletes a folder.
+r 2 passclip rm -f web/; h '-r'; r 0 passclip rm -r -f web; r 0 passclip rm --recursive --force old; r 1 passclip ls
+
+> `-f` or `--force` deletes without a question and then needs the full name.
+r 1 passclip rm -f gmail; r 0 passclip rm -f web/gmail; r 0 passclip rm --force web/helpdesk
+
+> A deleted entry stays in the git history of the store, if there is one, and in the copies for `undo`.
+passclip rm -f old/forum 2>/dev/null; is "$(pass git show HEAD^:old/forum.gpg | gpg -qd)" hunter2; for f in .config/passclip/undo/*/*.gpg; do gpg -qd $f | grep -q hunter2 && ok=1; done; is $ok 1
+
+> Both are encrypted.
+passclip rm -f old/forum 2>/dev/null; grep -rqa hunter2 .password-store .config && why readable; true
+
+> `passclip undo` reverses the last change: an `add` or `import` that replaced something, `edit`, `passwd`, `mv`, `cp`, `rm`, `otp --add`, or another `undo`.
+s() { for e in $(passclip ls); do echo $e; F $e; done | md5sum; }; printf 'name,folder,password\ngmail,web,imported\n' > i.csv; a=$(s)
+t() { [ "$(s)" != "$a" ] || why "no change: $1"; r 0 passclip undo --yes; is "$(s)" "$a"; }
+raw web/gmail 'x\n'; t add; r 0 passclip import --force i.csv; t import; K 0 'passclip edit gmail' u 'new\r'; t edit; r 0 passclip passwd -g web/gmail; t passwd
+r 0 passclip mv web net; t mv; r 0 passclip cp web/gmail x; t cp; r 0 passclip rm -rf web; t rm; K 0 'passclip otp --add gmail' 'JBSWY3DPEHPK3PXP\r'; t otp
+raw web/gmail 'y\n'; b=$(s); r 0 passclip undo --yes; r 0 passclip undo --yes; is "$(s)" "$b"
+
+> `passclip undo 3` takes the third change of the list.
+raw web/gmail '1\n'; raw web/helpdesk '1\n'; raw old/forum '1\n'; r 0 passclip undo 3 --yes; h web/gmail; is $(F old/forum) 1; is "$(F web/gmail | head -1)" 'Password1!'
+
+> `--yes` skips the question.
+raw web/gmail '1\n'; r 2 passclip undo; r 0 passclip undo --yes
+
+> The newest 50 changes are kept.
+for i in $(seq 53); do raw old/forum "$i\n"; done; is $(passclip undo --list | wc -l) 50
+
+> It cannot take back a new entry (use `rm`), or changes that came from `pass` or `sync`.
+other
+raw a/new 'p\n'; r 1 passclip undo --yes; h 'Nothing to undo'; echo x | pass insert -m -f old/forum >/dev/null; r 1 passclip undo --yes; passclip sync 2>/dev/null; O pull -q; theirs old/forum y; r 0 passclip sync; r 1 passclip undo --yes; is $(F old/forum) y
+
+> For those there is the git history: `pass git log`.
+r 0 pass git log --oneline; h 'web/github'
+
+> If an entry has changed since, `undo` says so and saves that version first.
+raw old/forum '1\n'; echo bypass | pass insert -m -f old/forum >/dev/null; r 0 passclip undo --yes; h 'changed since; that version is saved first'; is $(F old/forum) hunter2; r 0 passclip undo --yes; is $(F old/forum) bypass
+
+> The copies are encrypted with your key and stay on this machine.
+remote; raw old/forum '1\n'; grep -rqa hunter2 .config && why readable; passclip sync 2>/dev/null; pass git ls-files | grep -q undo && why synced; true
+
+> `--print` prints the code without the space and copies nothing.
+r 0 passclip otp github --print; grep -qE '^[0-9]{6}$' o || why code; is "$(clip)" ''
+
+> `-a` or `--add` stores the secret
+K 0 'passclip otp -a helpdesk' 'JBSWY3DPEHPK3PXP\r'; is $(passclip cat web/helpdesk -f otp) JBSWY3DPEHPK3PXP
+
+> What you paste is not shown.
+K 0 'passclip otp -a helpdesk' 'JBSWY3DPEHPK3PXP\r'; n JBSW
+
+> If the clipboard holds such a secret, you are asked whether to use it.
+printf JBSWY3DPEHPK3PXP >clipboard; K 0 'passclip otp -a helpdesk' 'y\r'; h 'Found in clipboard' 'Use this'; is $(passclip cat web/helpdesk -f otp) JBSWY3DPEHPK3PXP
+
+> The question shows its first four characters.
+printf JBSWY3DPEHPK3PXP >clipboard; K 0 'passclip otp -a helpdesk' 'y\r'; h 'JBSW...'; n JBSWY
+
+> If the entry has a secret already, you are asked before it is replaced.
+K 1 'passclip otp -a github' 'n\r'; h 'already has an OTP secret'
+
+> Codes that change with time work, with 6 to 8 digits and a period of up to 300 seconds, and so do those of Steam.
+for d in 6 7 8; do raw x/y "p\notpauth://totp/x?secret=GEZDGNBVGY3TQOJQ&digits=$d&period=47\n"; r 0 passclip otp x/y --print; is $(tr -d '\n' <o | wc -c) $d; done; raw x/y 'p\notp: steam://JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP\n'; r 0 passclip otp x/y --print; grep -qE '^[2-9A-Z]{5}$' o || why steam
+raw x/y 'p\notpauth://totp/x?secret=GEZDGNBVGY3TQOJQ&period=300\n'; r 0 passclip otp x/y --print
+raw x/y 'p\notpauth://totp/x?secret=GEZDGNBVGY3TQOJQ&period=301\n'; r 1 passclip otp x/y --print
+
+> Codes that count up (HOTP) do not.
+raw x/y 'p\notpauth://hotp/x?secret=GEZDGNBVGY3TQOJQ&counter=1\n'; r 1 passclip otp x/y --print
+
+> A passphrase of your own needs 12 characters or more, and common ones are refused.
+K 1 'passclip backup --no-key ~/x.pcb' 'elevenchars\r' 'password1234\r' 'qwertyuiop12\r' '\x04'; is $(grep -c 'Too weak' o) 3; [ ! -e x.pcb ] || why written; K 0 'passclip backup --no-key ~/x.pcb' 'plum tree 77\r' 'plum tree 77\r'
+
+> The folder has to exist.
+echo 'correct horse' >pp; passclip backup --no-key --passphrase-fd 3 no/x.pcb 3<pp 2>e && why written; h 'Cannot write'
+
+> It is remembered, and `passclip backup <path>` uses another folder or file.
+echo 'correct horse' >pp; mkdir a b; b() { passclip backup --no-key --passphrase-fd 3 "$@" 3<pp 2>/dev/null; }; b a; sleep 1; b; is $(ls a | wc -l) 2; b b; is $(ls b | wc -l) 1; b c.pcb; [ -s c.pcb ] || why 'no file'
+
+> An existing file is never replaced.
+echo 'correct horse' >pp; echo x >c.pcb; passclip backup --no-key --passphrase-fd 3 c.pcb 3<pp 2>/dev/null && why replaced; is $(cat c.pcb) x
+
+> The file holds the entries, the `.gpg-id` files and their signatures.
+echo s >.password-store/.gpg-id.sig; pcb; r 0 passclip rm -rf web; mv .password-store gone; passclip restore --yes --passphrase-fd 3 store.pcb 3<pp 2>/dev/null; is $(passclip ls | wc -l) 4; cmp gone/.gpg-id .password-store/.gpg-id || why id; cmp gone/.gpg-id.sig .password-store/.gpg-id.sig || why sig
+
+> It holds no git history, no copies for `undo` and no settings.
+raw old/forum '1\n'; passclip config clip_timeout 9 2>/dev/null; pcb; mv .password-store g1; mv .config g2; passclip restore --yes --passphrase-fd 3 store.pcb 3<pp 2>/dev/null; [ ! -e .password-store/.git ] || why git; [ ! -e .config/passclip/undo ] || why undo; [ ! -e .config/passclip/config.json ] || why config
+
+> answers the question about the key
+echo 'correct horse' >pp; passclip backup --with-key --passphrase-fd 3 a.pcb 3<pp 2>e; h 'with the key'; passclip backup --no-key --passphrase-fd 3 b.pcb 3<pp 2>e; h 'without the key'
+
+> reads the passphrase from file descriptor N
+pcb; passclip restore --check --passphrase-fd 5 store.pcb 5<pp 2>e; h 'The file is good'
+
+> With both, `backup` needs no terminal:
+echo 'correct horse' >backup-passphrase
+bash -c 'passclip backup --no-key --passphrase-fd 3 ~/store.pcb 3< ~/backup-passphrase' 2>e || why failed; [ -s store.pcb ] || why 'no file'
+
+> passclip backup --no-key --passphrase-fd 3 ~/store.pcb 3< ~/backup-passphrase
+true  # the check above
+
+> `--check` tests the file and changes nothing.
+pcb; s() { find .password-store .config -type f | sort | xargs md5sum; }; s >a; passclip restore --check --passphrase-fd 3 store.pcb 3<pp 2>e; h good; s >b; cmp a b || why changed; head -c 900 store.pcb >bad.pcb; passclip restore --check --passphrase-fd 3 bad.pcb 3<pp 2>e && why accepted; true
+
+> it also tells you whether you still know the passphrase
+pcb; echo wrong >w; passclip restore --check --passphrase-fd 3 store.pcb 3<w 2>e && why accepted; h 'passphrase is wrong'
+
+>empty It does not test the passphrase of your GPG key.
+new; pcb; gpgconf --kill gpg-agent; rm /home/lab/passphrase-asked; passclip restore --check --passphrase-fd 3 store.pcb 3<pp 2>e; h good; [ ! -e /home/lab/passphrase-asked ] || why asked
+
+> the store is written, and the key imported if it is in the file
+pcb; mv .password-store g; gpgconf --kill all; mv .gnupg g2; mkdir -m 700 .gnupg; passclip restore --yes --passphrase-fd 3 store.pcb 3<pp 2>e; r 0 gpg -K; h alice@example.com; is $(F old/forum) hunter2
+
+> If there is a store already, `restore` stops unless you add `--replace`.
+pcb; passclip restore --yes --passphrase-fd 3 store.pcb 3<pp 2>e && why replaced; h 'already a store' '--replace'
+
+> The old store is renamed, as shown above.
+pcb; passclip restore --replace --yes --passphrase-fd 3 store.pcb 3<pp 2>e; is $(find .password-store.before-restore-* -name '*.gpg' | wc -l) 4
+
+> If the key is not in the file, import it first with `gpg --import`.
+echo 'correct horse' >pp; passclip backup --no-key --passphrase-fd 3 s.pcb 3<pp 2>/dev/null; gpg --export-secret-keys >k; mv .password-store g; gpgconf --kill all; mv .gnupg g2; mkdir -m 700 .gnupg; passclip restore --yes --passphrase-fd 3 s.pcb 3<pp 2>e && why restored; h 'gpg --import'; gpg -q --batch --import k 2>/dev/null; passclip restore --yes --passphrase-fd 3 s.pcb 3<pp 2>e || why failed; is $(F old/forum) hunter2
+
+> `--yes` skips the question, and `--passphrase-fd N` works as for `backup`.
+pcb; mv .password-store g; passclip restore --passphrase-fd 3 store.pcb 3<pp 2>e; h 'Pass --yes'; passclip restore --yes --passphrase-fd 3 store.pcb 3<pp 2>e || why failed
+
+>empty On an empty machine you need the backup file with the key in it, the passphrase of the backup and the passphrase of your GPG key.
+new; raw a/b 'p\n'; pcb; gpgconf --kill all; rm /home/lab/passphrase-asked; mkdir m2; mv store.pcb m2; cp .gnupg/gpg-agent.conf m2; export HOME=~/m2; cd; mkdir -m 700 .gnupg; mv gpg-agent.conf .gnupg; K 0 'passclip restore store.pcb' 'correct horse\r' 'y\r'; is "$(passclip cat a/b -f password)" p; [ -e /home/lab/passphrase-asked ] || why 'not asked'
+
+> `sync` fetches the changes from a git remote and sends yours.
+other
+theirs two x; raw a/b 'p\n'; r 0 passclip sync; h 'Received: 1 entry' 'Sent: 1 entry'; is $(F two) x; is $(git -C r.git rev-parse main) $(pass git rev-parse HEAD)
+
+> `setup` asks for the address of the remote.
+git init -q --bare r.git; K 0 'passclip setup' "$HOME/r.git\\r" '\r'; h 'Remote address' 'Remote added'
+
+> the names of your entries are not encrypted
+remote; git -C r.git ls-tree -r --name-only main >o; h web/github.gpg
+
+> Make a backup with the key, take it to the other machine, and use a clone there so that both share one history
+remote; pcb; git clone -q --bare r.git /tmp/r.git; gpgconf --kill all; mkdir /tmp/m2; cp store.pcb /tmp/m2; cp .gitconfig /tmp/m2; export HOME=/tmp/m2; cd; mkdir -m 700 .gnupg; K 0 'passclip restore store.pcb' 'correct horse\r' 'y\r'; mv ~/.password-store ~/store-from-backup; git clone -q /tmp/r.git ~/.password-store; K 0 'passclip setup' '\r' '\r'; is $(passclip ls | wc -l) 4; r 0 passclip sync; h 'Already up to date'; raw a/b 'p\n'; r 0 passclip sync; is $(git -C /tmp/r.git rev-parse main) $(pass git rev-parse HEAD)
+
+> you can delete `~/store-from-backup`
+true  # covered by the check above, which never reads it again
+
+> `sync` changes nothing and prints the commands for both choices
+both; a=$(pass git rev-parse HEAD); r 1 passclip sync; h '-X ours' '-X theirs'; is $a $(pass git rev-parse HEAD); is "$(pass git status --porcelain)" ''
+
+> The command with `ours` keeps the version of this machine, the one with `theirs` the other.
+both; passclip sync 2>m; cp -a .password-store s; for w in ours theirs; do rm -rf .password-store; cp -a s .password-store; bash -c "$(grep -- "-X $w" m)" >/dev/null 2>&1; r 0 passclip sync; is $(F web/gmail) $w; rm -rf r.git; git clone -q --bare other r.git; git -C r.git update-ref refs/heads/main $(git -C other rev-parse HEAD); done
+
+> This applies to every entry that is named.
+other
+theirs web/gmail theirs; theirs old/forum theirs; raw web/gmail 'ours\n'; raw old/forum 'ours\n'; passclip sync 2>e; h old/forum web/gmail; bash -c "$(grep -- '-X theirs' e)" >/dev/null 2>&1; is $(F web/gmail) theirs; is $(F old/forum) theirs
+
+> Entries that only one side changed are merged either way.
+both; theirs two x; raw three 'y\n'; passclip sync 2>e; bash -c "$(grep -- '-X ours' e)" >/dev/null 2>&1; is $(F two) x; is $(F three) y; is $(F web/gmail) ours
+
+> If one side deleted the entry, `sync` also prints the commands to keep it or delete it.
+other
+O rm -q old/forum.gpg; push del; raw old/forum 'ours\n'; passclip sync 2>m; cp -a .password-store s; for w in add rm; do rm -rf .password-store; cp -a s .password-store; for p in 'X ours' "literal-pathspecs $w" 'commit --no-edit'; do bash -c "$(grep -- "$p" m)" >/dev/null 2>&1; done; is "$(pass git status --porcelain)" ''; passclip ls >l; case $w in add) grep -q forum l || why 'not kept';; rm) grep -q forum l && why 'not deleted';; esac; done; r 0 passclip sync
+
+> The version you did not choose stays in the git history.
+both; passclip sync 2>m; bash -c "$(grep -- '-X ours' m)" >/dev/null 2>&1; is $(pass git show origin/main:web/gmail.gpg | gpg -qd) theirs
+
+> The files named `.gpg-id` say which keys new entries are encrypted to.
+gpg --batch -q --passphrase '' --quick-gen-key 'Bob <bob@example.com>' future-default default never
+pass init bob@example.com >/dev/null; K 0 'passclip setup' 'y\r' '\r' '\r'; raw a/b 'p\n'
+bob=$(gpg -k --with-colons bob@example.com | awk -F: '/^sub/{print $5}'); gpg --batch -q --list-packets .password-store/a/b.gpg >o 2>&1; h "$bob"
+
+> There is one for the store, and a folder can have its own.
+pass init -p web alice@example.com >/dev/null; [ -f .password-store/web/.gpg-id ] || why none; r 1 passclip setup --check; h web/.gpg-id
+
+> Passclip remembers the keys you accepted.
+grep -q $(cat .password-store/.gpg-id) .config/passclip/state.json || why 'not recorded'
+
+> If they change, it saves nothing until you accept the new ones.
+other
+evil ''; r 1 passclip sync; echo x | passclip add --raw a/b 2>e && why saved; h 'have changed'
+r 1 passclip passwd -g old/forum; r 1 passclip mv old/forum x; r 1 passclip cp old/forum x; echo 'name,password
+x,1' >x.csv; r 1 passclip import x.csv; is $(F old/forum) hunter2
+K 0 'passclip setup' 'y\r' '\r' '\r'; raw a/b 'p\n'; is $(F a/b) p
+
+> Reading, `rm` and `backup` still work.
+other
+evil ''; r 1 passclip sync; r 0 passclip cat web/github; r 0 passclip git; r 0 passclip health; pcb || why backup; r 0 passclip rm -f old/forum
+
+> Find the commit, take the file back to the state before it, and sync again
+other
+evil ''; r 1 passclip sync; c=$(pass git log --format=%h -1 -- '.gpg-id' '*/.gpg-id'); pass git checkout -q $c^ -- .gpg-id; pass git commit -qm 'Take back the key change'; r 0 passclip sync; raw a/b 'p\n'; is $(F a/b) p
+
+> remove it with `pass git rm web/.gpg-id` and commit
+other
+evil web/; r 1 passclip sync; h 'web/.gpg-id (new)'; pass git rm -q web/.gpg-id; pass git commit -qm back; r 0 passclip sync; raw web/n 'p\n'; is $(F web/n) p
+
+> `pass git show --stat <commit>` lists what else they changed.
+r 0 pass git show --stat HEAD; h '|'
+
+> `weak` is an estimate from the length, the kinds of characters and a list of common passwords.
+raw a/short 'aZ3#x\n'; raw a/long 'kq8vz2mw7xt4bn6rj3pd\n'; r 0 passclip health; h 'a/short' 'common password' 'too short'; n a/long
+
+> It does not check whether a password has leaked.
+true  # there is no network in the lab, and health works there
+
+> `unreadable` entries could not be opened.
+echo junk >.password-store/bad.gpg; r 0 passclip health; h 'unreadable' bad
+
+> The exit code is 0 even if entries need attention.
+r 0 passclip health; h 'need attention'
+
+>empty With a passphrase on the key, that took 0.37 seconds for each entry on the test machine, so 200 entries take over a minute.
+new; for i in $(seq 20); do echo p$i | pass insert -m e$i >/dev/null; done; s=$(date +%s%N); passclip health >/dev/null 2>&1; ms=$(( ($(date +%s%N)-s)/20000000 )); [ $ms -gt 250 ] && [ $ms -lt 900 ] || why "$ms ms"
+
+> `health` opens every entry.
+r 0 passclip health; h 'Checking 4 entries'
+
+> `--old` lists the entries that have not changed for two years or more.
+cd .password-store; rm -rf .git; git init -q; git add -A
+GIT_COMMITTER_DATE=2023-01-02T00:00:00 GIT_AUTHOR_DATE=2023-01-02T00:00:00 git commit -qm old; cd
+raw web/github 'new\n'; r 0 passclip health --old; h web/gmail old/forum '3 of 4'; n web/github
+
+> It goes by the dates in the git history and opens nothing, so it is quick.
+for f in $(find .password-store -name '*.gpg'); do echo junk >$f; done; r 0 passclip health --old; h '0 of 4'
+
+> `--dry-run` only shows what would happen.
+csv; r 0 passclip import export.csv --dry-run; is $(passclip ls | wc -l) 4
+
+>empty It works without a store.
+csv; r 0 passclip import export.csv --dry-run; [ ! -e .password-store ] || why created
+
+> Without it, the entries are saved.
+csv; r 0 passclip import export.csv; is $(passclip cat work/git_lab-2 -f password) pw3
+
+> The first line of the file has to name the columns.
+printf 'a,b\n1,2\n' >x.csv; r 1 passclip import x.csv; h 'must name the columns'
+
+> Name, folder or vault, username, email, password, URL, notes and one-time code secrets are read.
+printf 'name,vault,username,email,password,url,notes,totp\nX,F,u,e@example.com,p,https://x.example,hello,JBSWY3DPEHPK3PXP\n' >x.csv; r 0 passclip import x.csv; r 0 passclip cat f/x; h u e@example.com p https://x.example hello otp
+
+> The column names used by 1Password, Proton Pass, Bitwarden, LastPass and browsers are known.
+t() { printf "$1\n$2\n" >x.csv; r 0 passclip import --force x.csv; is "$(passclip cat $3 -f password)" pw; }
+t Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes One,https://x.example,u,pw,,,,,n one
+t type,name,url,autofillUrls,email,username,password,note,totp,createTime,modifyTime,vault login,Two,https://x.example,,e,u,pw,n,,1,1,V v/two
+t folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp F,,login,Three,n,,0,https://x.example,u,pw, f/three
+t url,username,password,totp,extra,name,grouping,fav https://x.example,u,pw,,n,Four,G,0 g/four
+t name,url,username,password,note Five,https://x.example,u,pw,n five
+for e in one v/two f/three g/four five; do is $(passclip cat $e -f username) u; is $(passclip cat $e -f url) https://x.example; is $(passclip cat $e -f notes) n; done
+
+> This was tested with made-up files in those formats
+true  # the check above
+
+> Every other column with something in it is named, and so is every row that has neither a password nor a one-time code.
+csv; r 0 passclip import export.csv; h 'not imported: favourite' 'no password: A note'
+
+> Names become lower case, and characters such as spaces become `_`.
+csv; r 0 passclip import export.csv; r 0 passclip ls; h work/git_lab
+
+> The folder `Work/Dev` becomes `work-dev`.
+printf 'name,folder,password\nX,Work/Dev,p\n' >x.csv; r 0 passclip import x.csv; h work-dev/x
+
+> A second entry with the same name gets `-2`.
+csv; r 0 passclip import export.csv; h work/git_lab-2
+
+> A line in the notes such as `PIN: 1` becomes a field.
+printf 'name,password,notes\nX,p,"PIN: 1\nusername: old"\n' >x.csv; r 0 passclip import x.csv; is $(passclip cat x -f pin) 1
+
+> as in `username: old`, the line gets `- ` in front and stays a note
+printf 'name,password,notes\nX,p,"PIN: 1\nusername: old"\n' >x.csv; r 0 passclip import x.csv; is "$(passclip cat x -f notes)" '- username: old'
+
+> If entries exist already, they are listed and you are asked before they are replaced.
+csv; r 0 passclip import export.csv; K 1 'passclip import export.csv' 'n\r'; h 'would be replaced' work/git_lab-2 'Overwrite them?'
+
+> `--force` skips the question.
+csv; r 0 passclip import export.csv; r 2 passclip import export.csv; r 0 passclip import export.csv --force
+
+> `undo` brings the old ones back, but does not remove entries that the import added.
+printf 'name,folder,password\nforum,old,new\nadded,,p\n' >x.csv; r 0 passclip import --force x.csv; is $(F old/forum) new; r 0 passclip undo --yes; is $(F old/forum) hunter2; is $(F added) p
+
+> If you import a file again, the first entry with a name replaces the one in the store.
+printf 'name,username,password\nx,a,1\nx,b,2\n' >x.csv; r 0 passclip import x.csv; printf 'name,username,password\nx,b,2n\nx,a,1n\n' >x.csv; r 0 passclip import --force x.csv; is $(passclip cat x -f password) 2n
+
+> The ones with a number are matched by username, email and URL.
+printf 'name,username,password\nx,a,1\nx,b,2\n' >x.csv; r 0 passclip import x.csv; sed -i s/b,2/b,new/ x.csv; r 0 passclip import --force x.csv; is $(passclip cat x-2 -f password) new; is $(passclip ls | grep -c '^x') 2
+
+> Without any of these, a changed entry gets a new number.
+printf 'name,password\nx,1\nx,2\n' >x.csv; r 0 passclip import x.csv; sed -i s/x,2/x,new/ x.csv; r 0 passclip import --force x.csv; is $(passclip cat x-3 -f password) new; is $(passclip cat x-2 -f password) 2
+
+> Only you can open the file (mode 0600), but it is not encrypted.
+umask 022; K 0 'passclip export > all.csv' 'y\r'; is $(stat -c %a all.csv) 600; grep -q hunter2 all.csv || why 'not readable'
+
+> `export` refuses to write to the terminal, into the store, onto the end of a file that is not empty (`>>`), or together with the messages (`2>&1`).
+K 2 'passclip export --yes'; n hunter2; K 1 'passclip export --yes > .password-store/x.csv'; [ ! -s .password-store/x.csv ] || why written; echo t >f; K 1 'passclip export --yes >> f'; is $(cat f) t; bash -c 'passclip export --yes > g 2>&1' && why mixed; grep -q hunter2 g && why written; true
+
+> passclip export --yes | gpg -c > export.csv.gpg
+G='gpg -q --batch --pinentry-mode loopback --passphrase x'; passclip export --yes 2>/dev/null | $G -c >export.csv.gpg; grep -qa hunter2 export.csv.gpg && why readable; r 0 passclip rm -rf old; $G -d export.csv.gpg | passclip import --force 2>/dev/null || why import; is $(F old/forum) hunter2
+
+> gpg -d export.csv.gpg | passclip import
+true  # the check above
+
+> If you import an export again, entries keep their names and fields.
+raw 'A b/C d' 'p\nusername: u\nApi-Key: k\nfree\n'; s() { passclip ls; passclip cat 'A b/C d' -f password; passclip cat 'A b/C d' -f api-key; passclip cat 'A b/C d' -f notes; }; s >a; passclip export --yes >x.csv 2>/dev/null; r 0 passclip rm -rf 'A b'; r 0 passclip import --force x.csv; s >b; cmp a b || why "$(diff a b)"
+
+> Names that `add` would refuse are changed, and the import says so.
+cp .password-store/old/forum.gpg '.password-store/bank$.gpg'; passclip export --yes >x.csv 2>/dev/null; r 0 passclip import --force x.csv; h 'renamed to'
+
+> The part of a name that is not UTF-8 is replaced, and the export says so.
+cp .password-store/old/forum.gpg .password-store/$(printf 'caf\351').gpg; passclip export --yes >x.csv 2>e; h UTF-8; python -c 'open("x.csv",encoding="utf-8").read()' || why utf-8
+
+> The secret of a one-time code in a field called `totp` or `otpauth` comes back as `otp`.
+raw a 'p\ntotp: JBSWY3DPEHPK3PXP\n'; raw b 'p\notpauth: JBSWY3DPEHPK3PXP\n'; passclip export --yes >x.csv 2>/dev/null; r 0 passclip import --force x.csv; is $(passclip cat a -f otp) JBSWY3DPEHPK3PXP; is $(passclip cat b -f otp) JBSWY3DPEHPK3PXP
+
+> If a field is there twice, one of the two may become a note.
+raw a 'p\nusername: x\nusername: y\n'; passclip export --yes >x.csv 2>/dev/null; r 0 passclip import --force x.csv; F a >o; h '- username:'
+
+> `passclip < export.csv` imports and `passclip > all.csv` exports.
+csv; K 0 'passclip < export.csv'; h 'Imported 2'; K 0 'passclip > all.csv' 'y\r'; grep -q hunter2 all.csv || why empty
+
+> The short form of `import` cannot ask, so it stops if entries would be replaced.
+csv; r 0 passclip import export.csv; K 2 'passclip < export.csv'; h 'would be replaced'
+
+> For a pipe, write `passclip import` or `passclip export`.
+csv; K 2 'cat export.csv | passclip'; h 'passclip import'; K 0 'cat export.csv | passclip import'; K 0 'passclip export --yes | wc -l'
+
+> `clip_timeout` is at least 1 and `default_password_length` at least 8.
+r 1 passclip config clip_timeout 0; r 0 passclip config clip_timeout 1; r 1 passclip config default_password_length 7; r 0 passclip config default_password_length 8
+
+> `pass_dir` is where the store is.
+cp -a .password-store alt; r 0 passclip config pass_dir ~/alt; rm -rf .password-store; is $(passclip ls | wc -l) 4
+
+> If you never set it, Passclip uses `$PASSWORD_STORE_DIR` as `pass` does, or `~/.password-store`.
+cp -a .password-store alt; rm -rf alt/web; is $(PASSWORD_STORE_DIR=~/alt passclip ls) old/forum; is $(passclip ls | wc -l) 4
+
+> If you set it, it wins over the variable, and `pass` itself does not know about it.
+cp -a .password-store alt; rm -rf alt/web; r 0 passclip config pass_dir ~/alt; is $(PASSWORD_STORE_DIR=~/.password-store passclip ls) old/forum; pass ls >o; h github
+
+> run `export PASSWORD_STORE_DIR=<that folder>`
+cp -a .password-store alt; rm -rf alt/web; export PASSWORD_STORE_DIR=~/alt; pass ls >o; n github; h forum
+
+> starts the command with the fields of the entry as variables
+r 0 passclip run web/github -- env; h 'PASS_PASSWORD=Xk9#' PASS_USERNAME=alice PASS_URL=https://github.com
+
+> The variable is `PASS_` and the name of the field in capitals, with `_` for `-`: `api-key` becomes `PASS_API_KEY`.
+raw a 'p\napi-key: k\n'; r 0 passclip run a -- env; h PASS_API_KEY=k
+
+> `PASS_OTP` is the secret, not a code.
+r 0 passclip run web/github -- env; h PASS_OTP=JBSWY3DPEHPK3PXP
+
+> The first two lines go to stderr.
+is "$(passclip run web/github -- echo hi 2>/dev/null)" hi; r 0 passclip run web/github -- true; is $(wc -l <e) 2
+
+> other programs running as you can read the variables while it runs
+passclip run web/github -- sleep 3 2>/dev/null & sleep 1; cat /proc/$(pgrep -x sleep | head -1)/environ | tr '\0' '\n' >o; h PASS_PASSWORD=; r 0 passclip run web/github -- sh -c 'sh -c env'; h PASS_PASSWORD=
+
+> `run` exits with the status of the command.
+r 7 passclip run web/github -- sh -c 'exit 7'
+
+> It is 127 if the command does not exist, 126 if it cannot be started, and 128 plus the number if a signal ended it.
+r 127 passclip run web/github -- nosuch; r 126 passclip run web/github -- /etc/passwd; r 137 passclip run web/github -- sh -c 'kill -9 $$'
+
+> Results go to stdout.
+passclip ls 2>/dev/null >o; h web/github
+
+> Messages, questions and errors go to stderr.
+r 1 passclip cat no; [ ! -s o ] || why stdout; r 0 passclip mv web/gmail x; [ ! -s o ] || why stdout; K 1 'passclip rm x >out' 'n\r'; [ ! -s out ] || why stdout
+
+> password=$(passclip cat web/github --field password)
+password=$(passclip cat web/github --field password); is $password 'Xk9#mQ2$vL7!pR4@wN8z'
+
+> code=$(passclip otp web/github --print)
+code=$(passclip otp web/github --print); is ${#code} 6
+
+> Without a terminal, Passclip never waits for an answer.
+for a in '' setup add 'add x' 'edit web/gmail' 'passwd web/gmail' 'rm web/gmail' 'mv web/gmail web/github' 'otp --add web/gmail' backup; do timeout 9 passclip $a </dev/null >/dev/null 2>e | cat; [ ${PIPESTATUS[0]} = 2 ] || why "$a: ${PIPESTATUS[0]}"; done
+
+> A command that would have to ask exits with 2 and names the option to use, if there is one.
+r 2 passclip rm web/gmail; h 'Pass -f'; r 2 passclip mv web/gmail web/github; h 'Pass -f'; r 2 passclip passwd web/gmail; h 'Pass -g'
+
+> If several entries match, they are listed and the exit code is 1.
+r 1 passclip web; h web/github web/gmail web/helpdesk; is "$(clip)" ''
+
+> `otp` searches, also in a script.
+r 0 passclip otp git --print
+
+> If `web/github` is gone but `web/github-work` exists, it prints the code of that one.
+r 0 passclip mv web/github web/github-work; r 0 passclip otp web/github --print; grep -qE '^[0-9]{6}$' o || why code
+
+> `cat` never does this.
+r 0 passclip mv web/github web/github-work; r 1 passclip cat web/github; [ ! -s o ] || why printed
+
+> | 0 | done |
+r 0 passclip ls
+
+> | 1 | failed, not found, or cancelled |
+r 1 passclip cat no; r 1 passclip sync; K 1 'passclip rm gmail' 'n\r'
+
+> | 2 | wrong usage, or a question without a terminal |
+r 2 passclip cat; r 2 passclip ls --nope; r 2 passclip rm web/gmail
+
+> | 130 | Ctrl-C |
+K 130 'passclip rm gmail' '\x03'; is $(passclip ls | wc -l) 4
+
+> `passclip help mv` explains one command, and `passclip --version` prints the version.
+r 0 passclip help; h health; r 0 passclip help mv; h 'Rename or move'; r 0 passclip --version; h 'passclip 1.6.0'
+
+> This describes Passclip 1.6.0.
+r 0 passclip --version; h 'passclip 1.6.0'
+
+> The examples use a store with four entries: `web/github`, `web/gmail`, `web/helpdesk` and `old/forum`.
+is "$(passclip ls | tr '\n' ' ')" 'old/forum web/github web/gmail web/helpdesk '
+
+> the store, in the format of `pass`
+raw a/b 'p\n'; is $(F a/b) p; echo q | pass insert -m c >/dev/null; is $(passclip cat c -f password) q
+
+> your settings, once you change one
+[ ! -e .config/passclip/config.json ] || why early; r 0 passclip config clip_timeout 9; [ -s .config/passclip/config.json ] || why none
+
+> the keys you accepted, and when and where the last backup was written
+pcb; grep -q backup .config/passclip/state.json && grep -q alice .config/passclip/state.json && grep -qE '20[0-9]{2}' .config/passclip/state.json || why "$(cat .config/passclip/state.json)"
+
+> the encrypted copies for `undo`
+raw old/forum '1\n'; ls .config/passclip/undo/*/*.gpg >/dev/null || why none
+
+> the store, if `pass_dir` is not set
+cp -a .password-store alt; rm -rf alt/web; is $(PASSWORD_STORE_DIR=~/alt passclip ls) old/forum
+
+> the editor for `edit --editor`
+printf '#!/bin/sh\ntouch ~/ran; echo a: b >>"$1"\n' > /home/lab/bin/ed1; chmod +x /home/lab/bin/ed1; export EDITOR=ed1; K 0 'passclip edit gmail --editor'; [ -e ran ] || why 'did not run'
+
+> turns colours off
+K 0 'passclip git -s' '\r'; grep -qP '\x1b\[[0-9;]*m' o || why 'no colour at all'; K 0 'NO_COLOR=1 passclip git -s' '\r'; grep -qP '\x1b\[[0-9;]*m' o && why colour; true
+
+> `pass` then only saves where the `.gpg-id` is signed by this key.
+export PASSWORD_STORE_SIGNING_KEY=$(cat .password-store/.gpg-id); echo x | pass insert -m a/b >/dev/null 2>&1; r 1 pass show a/b; pass init $PASSWORD_STORE_SIGNING_KEY >/dev/null 2>&1; echo x | pass insert -m a/b >/dev/null; is $(F a/b) x
+
+> `setup --check` reports a signature that cannot be confirmed
+export PASSWORD_STORE_SIGNING_KEY=$(cat .password-store/.gpg-id); r 1 passclip setup --check; h 'signature of .gpg-id'
+
+> If the agent hangs, `gpgconf --kill gpg-agent` ends it.
+F old/forum >/dev/null; pgrep gpg-agent >/dev/null || why 'none running'; gpgconf --kill gpg-agent; sleep 1; pgrep gpg-agent >/dev/null && why alive; true
+
+> GPG starts a new one when it needs it.
+gpgconf --kill gpg-agent; sleep 1; is $(F old/forum) hunter2; pgrep gpg-agent >/dev/null || why none
+
+> export GPG_TTY=$(tty)
+K 0 'export GPG_TTY=$(tty); echo $GPG_TTY'; h /dev/pts/
+
+> Install `wl-clipboard` on Wayland or `xclip` on X11.
+sed -n '/^_CLIPBOARD_TOOLS/,/^}/p' $REPO/passclip.py >o; h wl-clipboard xclip
+
+> Use `passclip cat <name> --field password` there, which prints the password.
+unset WAYLAND_DISPLAY; is $(passclip cat web/github --field password) 'Xk9#mQ2$vL7!pR4@wN8z'
+
+> Type it anyway. Passclip prints what replaced it:
+for c in clip get show insert delete generate archive gitlog init wizard export-vault import-vault; do r 2 passclip $c x; h "$c: removed; "; done
+
+> Passclip does not open or save it. `pass show` does.
+head -c 11000000 /dev/zero | tr '\0' a >big; pass insert -m huge <big >/dev/null; r 1 passclip cat huge; h '10 MB'; passclip add --raw huge2 <big 2>/dev/null && why saved; is $(pass show huge | wc -c) 11000000
+
+- The examples are real sessions.
+- `tests/lab/manual.py` runs them again on Linux
+- macOS has not been tested.
+- Its messages are left out above.
+- It skips what is already in order.
+- Use a private repository
+- This changes your copy.
+- You still have to change the password on the website.
+- It is worth doing now and then
+- Install Passclip, then run `passclip restore <file>`.
+- passclip restore store.pcb
+- mv ~/.password-store ~/store-from-backup
+- git clone <address> ~/.password-store
+- passclip setup
+- If you did not make this change, someone who can push to your repository did.
+- Do not accept it.
+- pass git log --oneline -- '.gpg-id' '*/.gpg-id'
+- pass git checkout <commit>^ -- .gpg-id
+- pass git commit -m "Take back the key change"
+- passclip sync
+- Then take away that person's access to the repository.
+- Save what you need from those yourself.
+- What changes on the way:
+- To keep the CSV encrypted on the disk:
+- The exceptions:
+- Do not pass them on as arguments, because every user of the machine can see those.
+- Start with `passclip setup --check`.
+- Add this to your shell profile and open a new terminal:
+- Over SSH there is usually no clipboard.
+- After an installation with `pipx`, run `pipx ensurepath` and open a new terminal.
+- The [changelog](changelog.md) has the full list.

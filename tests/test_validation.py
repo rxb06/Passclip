@@ -4,7 +4,7 @@ from passclip import validate_entry_name
 
 
 def _is_valid(name: str) -> bool:
-    """Helper — unwrap the (ok, error_message) tuple from validate_entry_name."""
+    """Only the first part of what validate_entry_name returns."""
     ok, _ = validate_entry_name(name)
     return ok
 

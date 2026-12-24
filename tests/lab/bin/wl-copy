@@ -1,0 +1,5 @@
+#!/bin/sh
+# Lab stand-in: the "clipboard" is a file.
+case " $* " in *" --clear "*|*" -c "*) : > "$HOME/clipboard"; exit 0;; esac
+echo "$*" >> "$HOME/clipboard.args"
+cat > "$HOME/clipboard"

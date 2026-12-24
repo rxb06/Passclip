@@ -1,14 +1,13 @@
 """Verify built artifacts match the source repo exactly.
 
 Passclip is a single-module package (passclip.py at wheel root), not a
-package directory.  This script gates CI builds and the PyPI publish:
+package directory. CI and the release to PyPI stop if this script fails. It:
 
-  * fails if dist/ contains no wheel or no sdist (a vacuous pass is a fail)
+  * fails if dist/ contains no wheel or no sdist, because then nothing was checked
   * verifies the wheel contains exactly passclip.py + its dist-info
   * verifies the sdist contains only the expected source files
   * compares the sha256 of passclip.py inside BOTH artifacts against
-    `git show HEAD:passclip.py` — a content mismatch means the build
-    injected or altered code (supply-chain red flag), not just a bad layout
+    `git show HEAD:passclip.py`. If they differ, the build changed the code
 """
 
 import hashlib
@@ -92,9 +91,9 @@ def audit(dist_dir="dist"):
 
     errors = []
     if not wheels:
-        errors.append(f"no wheel found in {dist_dir}/ — nothing was audited")
+        errors.append(f"no wheel found in {dist_dir}/, so nothing was checked")
     if not sdists:
-        errors.append(f"no sdist found in {dist_dir}/ — nothing was audited")
+        errors.append(f"no sdist found in {dist_dir}/, so nothing was checked")
 
     repo_sha = _repo_passclip_sha256()
     for f in wheels:

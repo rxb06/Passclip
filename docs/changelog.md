@@ -6,6 +6,143 @@ This project follows [Keep a Changelog](https://keepachangelog.com/) conventions
 
 ---
 
+## [1.6.0] - unreleased
+
+This version removes the interactive shell and all Python dependencies. It adds `undo`, a backup that can include your GPG key, and CSV export. Many commands have new names.
+
+### If you upgrade
+
+1. Run `passclip setup`. If your store also encrypts to keys that are not yours, it names them and asks before it accepts them. If you do not know one, answer no, take it out with `pass init <your key>`, and change the passwords in the store. A folder with a `.gpg-id` of its own needs `pass init -p <folder> <your key>`. Then run `passclip setup` again.
+
+   If you set another folder with `passclip config pass_dir`, run `export PASSWORD_STORE_DIR=<that folder>` first. Otherwise `pass` works on `~/.password-store`.
+2. `setup` also names anything else that needs fixing. Version 1.5 left readable copies of entries you deleted in `~/.config/passclip/backups`. If there are any, `setup` prints the command that removes them.
+3. Run `passclip backup`, and keep the file on another disk or machine. Vault files from `export-vault` never held your GPG key.
+4. If you use tab completion, get the script for your shell again. `pip` and `pipx` do not update it. The old bash script has a security hole, described below.
+5. If scripts call Passclip, read "Changed".
+
+An old vault file (`.passvault`) can only be opened with version 1.5:
+
+```bash
+uvx passclip==1.5.2 import-vault <file>
+```
+
+It asks for the vault passphrase and writes the entries into your store. You still need the GPG key they were encrypted to. Entries of the same name are replaced by the older ones from the file, and `passclip undo` does not cover that, so run `passclip backup` first.
+
+The file also puts back the `.gpg-id` files of that time, and with them any key you have removed since. Look at them afterwards, and if a key is not yours, repeat `pass init` as in step 1. Then run `passclip setup` to add the entries to the git history.
+
+### Removed
+
+| Old command | Use instead |
+|---|---|
+| `passclip shell`, `browse` | `passclip` |
+| `clip X` | `passclip X` |
+| `get X`, `show X` | `passclip cat X` |
+| `insert X` | `passclip add X` |
+| `delete X` | `passclip rm X` |
+| `generate X` | `passclip passwd -g X` |
+| `archive X` | `passclip mv X archive/X` |
+| `restore X` (from the archive) | `passclip mv archive/X X` |
+| `gitlog` | `pass git log` |
+| `gpg_list` | `gpg -K` |
+| `gpg_gen` | `gpg --full-generate-key` |
+| `init`, `wizard` | `passclip setup` |
+| `export-vault <file>` | `passclip backup` |
+| `import-vault <file>` | `passclip restore`, or 1.5 for old files |
+| `generate X 32` | `passclip passwd X --length 32` |
+| `generate X --clip` | `passclip passwd -g X`, which always copies |
+| `import x.csv --format NAME` | `passclip import x.csv`, which goes by the names of the columns |
+
+Except for the last one and `restore`, typing an old command prints its replacement and exits with 2.
+
+The packages `rich`, `cryptography`, `pyperclip` and `pyotp` are no longer used. `passclip[all]` still installs, but the extras are empty. `fzf` is not used either.
+
+### Security
+
+- Someone who could push to your store could run commands on your computer. Git treats any folder that holds certain files as a repository, and obeys the settings in it. `pass` runs git in the folder of the entry you save or delete, so such files next to an entry were enough. This affects `pass` itself and every earlier version of Passclip. `sync` now refuses them before they reach your store, every command that changes something stops if they are there, and git is told to ignore them. If you use `pass` directly on a shared store, protect it too:
+
+  ```bash
+  git config --global safe.bareRepository explicit
+  ```
+
+  This shows whether your store has such a folder. It should print nothing:
+
+  ```bash
+  find ~/.password-store -name .git -prune -o -iname HEAD ! -type d -print
+  ```
+
+- Pressing Tab could run a command hidden in an entry name. The bash completion let the shell expand the names. With an entry called `x$(command)`, pressing Tab after `passclip get` ran that command. You are affected if you load the bash completion and someone else can push to your store, or if you took a store from someone else. The hole has been there since 1.0.0. Replace the file you source in `~/.bashrc` with the new `completions/passclip.bash` and open a new terminal. Upgrading the package does not do this. This lists the names in your store that could be such an attempt:
+
+  ```bash
+  find ~/.password-store -name '*[$`<>]*'
+  ```
+
+- Someone who could push to your store could add a reader to it. A changed `.gpg-id` made everything you saved afterwards readable with another key, and nothing said so. Passclip now saves nothing until you accept the new keys in `passclip setup`.
+- Deleting and replacing an entry leaves no readable copy. `delete` used to write the entry to a readable `.bak` file. The copies for `undo` are encrypted.
+- Control characters in entries, file names and the output of other programs are replaced before they are shown. `cat --field` prints the value unchanged.
+- On Wayland, copied values are marked as sensitive if `wl-clipboard` can do that, so clipboard managers can leave them out.
+
+### Added
+
+- `undo` reverses the last change made with Passclip. The newest 50 are kept.
+- `backup` and `restore` write and read one encrypted file, with your GPG key if you want it. `restore --check` only looks at the file. If the file brings a key you do not have yet, and you have another one, it is named before you confirm.
+- `setup` replaces the wizard, and `setup --check` finds problems without changing anything.
+- After a copy you can press a key for the username, the one-time code or the details, so one run covers a login.
+- `edit` changes a single field. `edit --field NAME` skips the menu.
+- `otp --print` writes only the code, for scripts.
+- `health --old` lists passwords unchanged for two years or more.
+- One-time codes for Steam, in the form that password managers export.
+- `cat`, `rm` and `passwd` replace `get`/`show`, `delete` and `generate`. `passwd` lets you type a new password or press Enter to generate one (`-g` generates at once).
+- `export` writes all entries as a readable CSV after confirming, sets mode 0600, refuses terminals and files inside the store, and includes a `passclip` column so `import` restores exact names.
+- `passclip < file.csv` imports and `passclip > file.csv` exports. `import` also reads from stdin (`gpg -d export.csv.gpg | passclip import`).
+- `help <command>` explains one command.
+
+### Changed
+
+- `passclip` without a command asks what you are looking for. It used to start a shell.
+- `cat` (replacing `get` and `show`) needs an exact name. Without one `get` used to open a list.
+- `passwd` (replacing `generate`) works on existing entries only, keeps the other fields, and never prints the password.
+- `mv` and `cp` ask before replacing an existing entry (`-f` skips), refuse different `.gpg-id` folders and links, require `-r` to copy a folder, and can be undone with `passclip undo`.
+- `rm` (replacing `delete`) needs `-r` to delete a folder, asks with the name alone, and does not need your GPG passphrase to confirm.
+- `add --raw` does not replace an entry without `--force`.
+- `add` refuses names that start with `.`, because `ls` does not list them.
+- `ls` and `find` print one full name per line and filter by words; a word ending in `/` matches from the start of the name.
+- Questions and messages go to stderr, so stdout holds only what you asked for.
+- Without a terminal, a command that has a question exits with 2 and names the option to use, if there is one.
+- Shortened options such as `--forc` are refused.
+- Entries larger than 10 MB are not opened or saved.
+- A git repository around the store, such as one for dotfiles, no longer counts as its history. `pass` never saved to one, so `sync` could not work there. `setup` offers the store a history of its own.
+- `health` prints one list, worst first, and rates passwords by how hard they are to guess. Some that passed before are weak now.
+- `sync` says "Done" only if both sides have the same history. A conflict leaves your store as it was, and names the entries and the commands that settle it.
+- `run` exits with 126 if the command cannot be started, and with 128 plus the number if a signal ended it.
+- A wrong answer at a question, or a search with no match in a terminal, asks again with earlier answers kept. Without a terminal, commands still end at once.
+- `docs/manual.md` replaces the setup guide, the user guide and the examples. Its examples are run against the program.
+
+### Fixed
+
+- `delete` (now `rm`) read a name with `*`, `?` or `[` in it as a pattern. Deleting an entry called `web/*` removed everything in `web/` and named only one entry. If you have such a name, delete it with 1.6.
+- On Wayland, notes copied with `cat --field notes --clip` (formerly `get`) were never cleared from the clipboard.
+- If saving fails halfway, for example on a full disk, the old version of an entry can be gone. The error now says so, and `passclip undo` brings it back. Settings are no longer lost that way.
+- `config` saves only the setting you change. It used to save the store path as well, so `$PASSWORD_STORE_DIR` was ignored from then on. If that happened to you, remove `pass_dir` from `~/.config/passclip/config.json`.
+- `add` and `import` replaced hidden entries, and entries behind a link to a folder, without a question. If the entry was a link, they wrote to the file it points to. Now they ask first, and refuse an entry that is a link.
+- `add` with a slash at the end of the name replaced the entry without a question or an undo copy.
+- `import` dropped data without a word: one-time codes from 1Password, and the email address, note and folder from Proton Pass. It now reads these, and names every column and every entry it leaves out.
+- `import` could put text from a note in the place of the username or the one-time code, and a line break in a value could add a field. Such a note line now starts with `- `, and such a row is refused.
+- Importing the same file again made more copies of entries that share a name, and left the old password in one of them. The copies with a number are now recognised by username, email and URL, and a numbered name no longer replaces an entry of another account.
+- A very long title in another script stopped `import` halfway.
+- `import` from a pipe imported nothing and reported success.
+- `import` lost a password if two rows ended in the same file through a link to a folder. The second one gets a new name now.
+- On a disk that ignores case, as on most Macs, `mv web/github web/GitHub` renamed the entry but reported an error. Saving, moving or undoing an entry under other letters than those on the disk left the change out of the git history. The fix was tested with a simulated disk on Linux.
+- `mv` and `cp` stop before they change anything if `pass` would then refuse the signature of the `.gpg-id`.
+- An entry with an API key or an app password in a field called `secret` and an `otpauth://` address beside it gave an error or a wrong one-time code. `otp --add` no longer removes such a key.
+- `setup --check` reports a `.gpg-id` whose signature cannot be confirmed, if `PASSWORD_STORE_SIGNING_KEY` is set. `pass` saves nothing in that case.
+- One-time codes with a period other than 30 seconds are counted down and cleared at the right time.
+- A line `password: x` below the first line of an entry was copied in place of the password. It is a note now.
+- A failed or cancelled `edit` was reported as a success.
+- `import --dry-run` works before `passclip setup` without creating a store, and `restore` rejects files that are not Passclip backups before asking for a passphrase.
+- Ctrl-D, a closed pipe, a missing terminal and a file name that is not UTF-8 ended in a traceback.
+
+---
+
 ## [1.5.2] - 2026-12-22
 
 Security fix. Please upgrade.
