@@ -1,0 +1,10 @@
+#!/bin/sh
+# Answers GPG's passphrase window with "lab-pass" and notes that it was asked.
+echo "OK ready"
+while read -r word _; do
+  case "$word" in
+    GETPIN) echo "D lab-pass"; echo OK; echo asked >> /home/lab/passphrase-asked ;;
+    BYE) echo OK; exit ;;
+    *) echo OK ;;
+  esac
+done

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Like the real one, it adds a newline unless told not to.
+cat "$HOME/clipboard" 2>/dev/null || exit 1
+case "$1" in -n|--no-newline) ;; *) echo ;; esac

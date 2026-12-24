@@ -1,16 +1,62 @@
 # Integration
 
-How to integrate Passclip with pre-commit hooks, CI pipelines, and shell environments.
+## Tab completion
 
----
+[`completions/`](../completions) has a script for bash, zsh and fish. The scripts are not part of the pip package, so clone the repository or download the one you need. After an upgrade, get the script again, because `pipx` and `pip` do not update it.
 
-## Pre-commit: credential scanning
+They complete commands, options, and entry names after commands that take one, such as `passclip cat`. The names come from `passclip ls`, so `passclip` has to be in your `PATH`. They were tried on Linux with bash 5.3.9, zsh 5.9 and fish 4.9.3. The bash 3.2 of macOS has not been tried.
 
-Passclip stores passwords encrypted via GPG, so there's nothing to accidentally commit from the tool itself. But your broader codebase might have hardcoded secrets. [Credactor](https://github.com/rxb06/Credactor) catches those before they reach your repo.
+Bash, in `~/.bashrc`:
 
-### Pre-commit framework
+```bash
+source /path/to/Passclip/completions/passclip.bash
+```
 
-If you use the [pre-commit](https://pre-commit.com/) framework, add this to your `.pre-commit-config.yaml`:
+Zsh:
+
+```bash
+mkdir -p ~/.zfunc
+cp completions/passclip.zsh ~/.zfunc/_passclip
+```
+
+and in `~/.zshrc`:
+
+```bash
+fpath=(~/.zfunc $fpath)
+autoload -Uz compinit && compinit
+```
+
+Fish:
+
+```bash
+cp completions/passclip.fish ~/.config/fish/completions/
+```
+
+## Aliases
+
+```bash
+alias pc='passclip'
+alias db-staging='passclip run db/staging -- python manage.py dbshell'
+```
+
+## Running from a clone
+
+Passclip is one file, so a link is enough:
+
+```bash
+git clone https://github.com/rxb06/Passclip.git
+cd Passclip
+mkdir -p ~/.local/bin
+ln -sf "$(pwd)/passclip.py" ~/.local/bin/passclip
+```
+
+`~/.local/bin` has to be in your `PATH`.
+
+## Credential scans
+
+Passclip does not look for secrets in your code. [Credactor](https://github.com/rxb06/Credactor), by the same author, does that before each commit or in CI.
+
+With the [pre-commit](https://pre-commit.com/) framework, in `.pre-commit-config.yaml`:
 
 ```yaml
 repos:
@@ -20,45 +66,28 @@ repos:
       - id: credactor
 ```
 
-Install the hooks:
-
 ```bash
 pip install pre-commit
 pre-commit install
 ```
 
-Every `git commit` now scans staged files for hardcoded credentials. If anything is found, the commit is blocked with a clear report.
-
-### Standalone git hook
-
-If you don't use the pre-commit framework, drop a script into `.git/hooks/`:
+Without it, save this as `.git/hooks/pre-commit` and make it executable with `chmod +x .git/hooks/pre-commit`:
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
 if ! command -v credactor &>/dev/null; then
-    echo "credactor not installed — skipping credential scan"
+    echo "credactor is not installed, skipping the credential scan"
     exit 0
 fi
 
 credactor --staged
 ```
 
-Save as `.git/hooks/pre-commit` and make it executable:
-
-```bash
-chmod +x .git/hooks/pre-commit
-```
-
----
-
-## CI: credential scanning
-
-Add a credential scan step to your GitHub Actions pipeline:
+In GitHub Actions:
 
 ```yaml
-# .github/workflows/ci.yml
 credential-scan:
   runs-on: ubuntu-latest
   steps:
@@ -66,136 +95,15 @@ credential-scan:
     - uses: actions/setup-python@v5
       with:
         python-version: "3.13"
-    - name: Install credactor
-      run: pip install credactor==2.7.5
-    - name: Scan for credentials
-      run: credactor --ci .
+    - run: pip install credactor==2.7.5
+    - run: credactor --ci .
 ```
 
-This fails the build if any hardcoded credentials are found. Use `--format sarif` and upload to GitHub Code Scanning for inline annotations on PRs.
-
-For wider coverage, run [Gitleaks](https://github.com/gitleaks/gitleaks) first and have Credactor gate on both result sets (Credactor 2.7.5 or later):
+The build fails if a credential is found. To scan with [Gitleaks](https://github.com/gitleaks/gitleaks) as well, install it in an earlier step and let Credactor judge both results:
 
 ```yaml
-    - name: Gitleaks scan
-      run: gitleaks dir . --exit-code 0 -f json -r "$RUNNER_TEMP/gitleaks.json"
-    - name: Scan for credentials (native + gitleaks)
-      run: credactor --ci --from-gitleaks "$RUNNER_TEMP/gitleaks.json" .
+    - run: gitleaks dir . --exit-code 0 -f json -r "$RUNNER_TEMP/gitleaks.json"
+    - run: credactor --ci --from-gitleaks "$RUNNER_TEMP/gitleaks.json" .
 ```
 
-The Gitleaks report holds any secrets it found in plaintext, so keep it outside the checkout. Passclip's own `ci.yml` does this, with Gitleaks installed from a SHA-256 pinned release and placeholder values in the docs allowlisted in `.gitleaks.toml`.
-
----
-
-## Shell completions
-
-Tab completion makes Passclip much faster when you have dozens of entries.
-
-The completion scripts live in the repo's [`completions/`](https://github.com/rxb06/Passclip/tree/main/completions) directory — they are **not** included in the pip package. If you installed via pip, download them from GitHub (or clone the repo) first.
-
-### Bash
-
-Add to `~/.bashrc`:
-
-```bash
-source /path/to/passclip/completions/passclip.bash
-```
-
-### Zsh
-
-```bash
-mkdir -p ~/.zfunc
-cp completions/passclip.zsh ~/.zfunc/_passclip
-```
-
-Add to `~/.zshrc`:
-
-```bash
-fpath=(~/.zfunc $fpath)
-autoload -Uz compinit && compinit
-```
-
-### Fish
-
-```bash
-cp completions/passclip.fish ~/.config/fish/completions/
-```
-
-All three completion scripts cover the full command set including `gpg_gen`, `gpg_list`, `export-vault`, `import-vault`, and `shell`. Entry names are completed dynamically from your password store.
-
----
-
-## Shell aliases
-
-Useful shortcuts for your shell profile:
-
-```bash
-# Quick access
-alias pc='passclip'
-alias pcb='passclip browse'
-
-# Dev workflows
-alias db-staging='passclip run db/staging -- python manage.py dbshell'
-alias db-prod='passclip run db/prod -- python manage.py dbshell'
-```
-
----
-
-## PyPI installation
-
-Passclip is available on PyPI:
-
-```bash
-# Core (required)
-pip install passclip
-
-# With clipboard support
-pip install passclip[clipboard]
-
-# With TOTP/OTP support
-pip install passclip[otp]
-
-# Everything
-pip install "passclip[all]"
-```
-
-### System requirements
-
-Passclip uses `pass` and GPG under the hood — those need to be installed separately:
-
-```bash
-# macOS
-brew install gnupg pass
-
-# Ubuntu / Debian
-sudo apt install gnupg2 pass
-
-# Arch
-sudo pacman -S gnupg pass
-```
-
-Optional but recommended:
-
-```bash
-# Fuzzy finder for browse command
-brew install fzf        # macOS
-sudo apt install fzf    # Linux
-```
-
----
-
-## Making it a global command (without pip)
-
-If you cloned the repo instead of pip-installing:
-
-```bash
-chmod +x passclip.py
-mkdir -p ~/.local/bin
-ln -sf "$(pwd)/passclip.py" ~/.local/bin/passclip
-```
-
-Make sure `~/.local/bin` is on your `PATH`:
-
-```bash
-export PATH="$HOME/.local/bin:$PATH"
-```
+The Gitleaks report holds the secrets it found in readable form, so keep it outside the checkout.

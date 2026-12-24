@@ -16,7 +16,6 @@ build/
 venv/
 env/
 ENV/
-.claude/
 
 # Testing
 .pytest_cache/
@@ -36,18 +35,14 @@ htmlcov/
 .ruff_cache/
 .mypy_cache/
 
-# Private maintainer docs (never commit)
+# Local notes
 mydocs/
-
-# C TUI (not part of this release)
-passtui/
-*.o
 
 # OS
 .DS_Store
 Thumbs.db
 
-# Secrets — never commit these
+# Secrets
 .env
 .env.*
 *.key

@@ -1,18 +1,16 @@
-"""Tests for core functions: config, entry parsing, password strength,
-CSV parsing, and vault crypto."""
+"""Settings, entries, passwords, names, one-time codes, output, search and questions."""
 
+import base64
 import json
-import os
-import tempfile
+import random
+import time
 from unittest.mock import patch
 
 import pytest
 
+import passclip
 from passclip import (
     DEFAULT_CONFIG,
-    VAULT_MAGIC,
-    _derive_vault_key,
-    _parse_csv_row,
     _sanitize_entry_path,
     format_entry,
     generate_password,
@@ -103,10 +101,11 @@ class TestLoadConfig:
         with patch("passclip.CONFIG_PATH", cfg_path):
             cfg = load_config()
         assert cfg["clip_timeout"] == 30
-        # The warning says "ignored" — the key must actually be dropped
+        # The warning says "ignored", so the key must be dropped.
         assert "typo_key" not in cfg
-        out = capsys.readouterr().out
-        assert "unrecognized config key 'typo_key'" in out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "unrecognized config key 'typo_key'" in captured.err
 
 
 class TestSaveConfig:
@@ -160,13 +159,13 @@ class TestFormatEntry:
     """Serializing dicts back to pass entry format."""
 
     def test_roundtrip(self):
-        original = "hunter2\nusername: alice\nemail: a@b.com\nurl: https://x.com\n"
+        original = "hunter2\nusername: alice\nemail: a@example.com\nurl: https://example.com\n"
         data = parse_entry(original)
         formatted = format_entry(data)
         reparsed = parse_entry(formatted)
         assert reparsed["password"] == "hunter2"
         assert reparsed["username"] == "alice"
-        assert reparsed["email"] == "a@b.com"
+        assert reparsed["email"] == "a@example.com"
 
     def test_password_only(self):
         result = format_entry({"password": "secret"})
@@ -184,41 +183,165 @@ class TestFormatEntry:
 
 
 class TestPasswordStrength:
-    """Password strength scoring."""
+    """How hard a password is to guess: 0 empty, 1 weak, 2 fair, 4 strong."""
+
+    @staticmethod
+    def label(*args):
+        score, label, reason = password_strength(*args)
+        assert bool(reason) == (score < 2)
+        return label
 
     def test_empty(self):
-        score, label, color = password_strength("")
-        assert score == 0
-        assert label == "Empty"
+        assert password_strength("") == (0, "Empty", "no password")
 
-    def test_short_lowercase(self):
-        score, _, _ = password_strength("abc")
-        assert score <= 1
+    @pytest.mark.parametrize(
+        "password",
+        ["Password1!", "Summer2026!!", "P@ssw0rd2024", "hunter2", "a" * 20, "qwertyuiop123A"],
+    )
+    def test_weak_ones(self, password):
+        assert self.label(password) == "Weak"
 
-    def test_strong_password(self):
-        score, _, _ = password_strength("C0mpl3x!P@ssw0rd#2024")
-        assert score >= 3
+    def test_name_of_the_entry_is_weak_only_there(self):
+        assert self.label("Github2026!", "web/github") == "Weak"
+        assert self.label("Github2026!", "web/other") != "Weak"
 
-    def test_very_strong(self):
-        score, label, _ = password_strength("aB3$" * 6)  # 24 chars, all varieties
-        assert score == 4
-        assert label == "Very Strong"
+    def test_words_are_strong(self):
+        assert self.label("correct horse battery staple") == "Strong"
 
-    def test_long_but_no_variety(self):
-        score, _, _ = password_strength("a" * 25)
-        assert score < 4  # long but no character variety
+    @pytest.mark.parametrize("symbols", [True, False])
+    def test_generated_ones_are_strong(self, symbols):
+        for unlucky in (
+            "ZTTrki8hhcZf0VVb",
+            "KKppJIHoIMP33f79",
+            "ZKLmnkxhoiYLdE3r",
+            "UPCGGGdt1PONNWtz",
+        ):
+            assert self.label(unlucky) == "Strong"
+        # By chance, about one in 100,000 without symbols is only "Fair".
+        for _ in range(200):
+            assert self.label(generate_password(16, symbols)) != "Weak"
+
+    @pytest.mark.parametrize(
+        "password",
+        ["dragon", "$unsh1ne99", "Passw0rd!!!", "we1c0me#1", "123dragon", "1Q2W3E4R"]
+        + ["p4ssw0rd", "5unshine", "mas7er", "adm!n", "Trustno1!", "SummerSummer2026"]
+        # at least one from each line of _COMMON_WORDS
+        + ["passwort", "default", "temp", "azerty", "1q2w3e4r5t", "prince", "december", "sunday"]
+        + ["shark", "pokemon", "killer", "daniel", "robert", "cookie", "money"],
+    )
+    def test_common_ones_in_disguise(self, password):
+        assert password_strength(password) == (1, "Weak", "common password")
+
+    @pytest.mark.parametrize(
+        "password",
+        [
+            "aB3$" * 6,
+            "abcdefghijklmnop",
+            "9876543210987",
+            "LKJHGFDSApoiuytrewq",
+            "1qaz2wsx3edc4rfv",
+            "1q2w3e4r5t6y7u8i",
+            "AAaaAaaaAAaAaaAa",
+        ],
+    )
+    def test_repeats_and_runs_count_once(self, password):
+        assert password_strength(password) == (1, "Weak", "too short or too regular")
+
+    @pytest.mark.parametrize(
+        "row",
+        ["qwertyuiop", "asdfghjkl", "zxcvbnm", "qwertz", "azerty", "!@#$%^&*()", "1234567890"]
+        + ["1qaz", "2wsx", "3edc", "4rfv", "5tgb", "6yhn", "7ujm", "klm", "mlk", "xyz"],
+    )
+    def test_each_row_counts_as_two_characters(self, row):
+        assert passclip._strength_bits(row) == passclip._strength_bits(row[:2])
+
+    @pytest.mark.parametrize(
+        ("text", "bits"),
+        [("ab", 9.4), ("zz", 9.4), ("90", 6.64), ("p0a", 15.5), ("aaa", 4.7), ("#+", 10.1)],
+    )
+    def test_what_is_not_a_run(self, text, bits):
+        assert passclip._strength_bits(text) == pytest.approx(bits, abs=0.05)
+
+    def test_scores_of_the_bar(self):
+        assert password_strength("kzvmwqhtbx") == (2, "Fair", "")
+        assert password_strength("kzvmwqhtbxnfrdj") == (4, "Strong", "")
+
+    @pytest.mark.parametrize(
+        ("password", "label"),
+        # 45 and 70 bits, at 4.70 for each lower-case letter
+        [("kzvmwqhtb", "Weak"), ("kzvmwqhtbx", "Fair"), ("kzvmwqhtbxnfrd", "Fair")]
+        + [("kzvmwqhtbxnfrdj", "Strong"), ("kV7#mwQ", "Fair"), ("\u5bc6\u7801" * 3, "Weak")],
+    )
+    def test_where_the_lines_are(self, password, label):
+        assert self.label(password) == label
+
+    @pytest.mark.parametrize(
+        ("entry", "username", "reason"),
+        [
+            ("web/marten", "", "contains the name of the entry"),
+            ("web/x", "marten", "contains the username"),
+            ("web/x", "Marten@example.invalid", "contains the username"),
+        ],
+    )
+    @pytest.mark.parametrize("password", ["kV7#MARTENmwQ2!zz&Xp", "kV7#m@rt3nmwQ2!zz&Xp"])
+    def test_own_name_or_username(self, password, entry, username, reason):
+        assert password_strength(password, entry, username) == (1, "Weak", reason)
+
+    @pytest.mark.parametrize(
+        ("password", "entry", "username"),
+        [
+            ("kV7#ebaymwQ2!zz&Xp", "web/ebay", ""),
+            ("kV7#web3mwQ2!zz&Xp", "web/web3", ""),
+            ("kV7#g1t1abmwQ2!zz&Xp", "web/gitlab", ""),
+            ("kV7#al@x.yzmwQ2!zz&Xp", "web/x", "al@x.yz"),
+        ],
+    )
+    def test_short_or_disguised_names_count(self, password, entry, username):
+        assert self.label(password, entry, username) == "Weak"
+
+    def test_names_that_do_not_count(self):
+        password = "kV7#martenmwQ2!zz&Xp"  # credactor:ignore
+        for entry, username in (("web/mar", "ten"), ("marten/x", ""), ("web/x", "ten@marten")):
+            assert self.label(password, entry, username) == "Strong"
+
+    def test_a_very_long_one_is_quick(self):
+        started = time.monotonic()
+        password_strength("ab" * 32_000 + "c")
+        password_strength("1" * 65_000 + "a")
+        password_strength("".join(random.Random(1).choices("abcdefgh", k=65_000)))
+        password_strength("".join(chr(33 + i * i % 90) for i in range(65_000)))
+        assert time.monotonic() - started < 1
+
+
+class TestStrengthInDetails:
+    """The entry details use the same rating as health."""
+
+    @pytest.mark.parametrize(
+        ("entry", "content", "shown"),
+        [
+            ("web/a", "Password1!\n", "Weak, common password"),
+            ("web/marten", "kV7#martenmwQ2!zz&Xp\n", "Weak, contains the name of the entry"),
+            ("web/a", "kV7#martenmwQ2!zz&Xp\nusername: marten\n", "Weak, contains the username"),
+            ("web/a", "kzvmwqhtbx\n", "Fair"),
+            ("web/a", "kV7#martenmwQ2!zz&Xp\n", "Strong"),
+        ],
+    )
+    def test_line(self, entry, content, shown, capsys):
+        passclip._print_entry(entry, parse_entry(content), mask_password=True)
+        line = capsys.readouterr().out.splitlines()[-1]
+        assert line.startswith("  Strength:  ") and line.endswith(f" {shown}")
 
 
 class TestStrengthBar:
     """Visual strength bar output."""
 
     def test_min_score(self):
-        bar = strength_bar(0, "red")
+        bar = strength_bar(0)
         assert "█" in bar
         assert "░" in bar
 
     def test_max_score(self):
-        bar = strength_bar(4, "green")
+        bar = strength_bar(4)
         assert "░" not in bar
 
 
@@ -228,7 +351,7 @@ class TestStrengthBar:
 
 
 class TestGeneratePassword:
-    """Cryptographically secure password generation."""
+    """The length and the characters of a generated password."""
 
     def test_default_length(self):
         pw = generate_password()
@@ -256,99 +379,8 @@ class TestGeneratePassword:
 
 
 # ---------------------------------------------------------------------------
-# CSV parsing
+# Names from CSV files
 # ---------------------------------------------------------------------------
-
-
-class TestParseCsvRow:
-    """CSV row parsing for different password manager formats."""
-
-    def test_bitwarden(self):
-        row = {
-            "name": "Gmail",
-            "folder": "email",
-            "login_username": "alice",
-            "login_password": "pw",
-            "login_uri": "https://gmail.com",
-            "notes": "",
-            "login_totp": "",
-        }
-        data = _parse_csv_row(row, "bitwarden")
-        assert data["name"] == "Gmail"
-        assert data["username"] == "alice"
-        assert data["password"] == "pw"
-
-    def test_lastpass(self):
-        row = {
-            "name": "GitHub",
-            "grouping": "dev",
-            "username": "bob",
-            "password": "secret",
-            "url": "https://github.com",
-            "extra": "work account",
-        }
-        data = _parse_csv_row(row, "lastpass")
-        assert data["name"] == "GitHub"
-        assert data["folder"] == "dev"
-        assert data["notes"] == "work account"
-
-    def test_1password(self):
-        row = {
-            "title": "AWS",
-            "type": "login",
-            "username": "admin",
-            "password": "key123",
-            "url": "https://aws.amazon.com",
-            "notesplaintext": "",
-            "totp secret key": "ABC123",
-        }
-        data = _parse_csv_row(row, "1password")
-        assert data["name"] == "AWS"
-        assert data["otp"] == "ABC123"
-
-    def test_generic(self):
-        row = {"name": "Test", "password": "pw", "folder": "misc"}
-        data = _parse_csv_row(row, "generic")
-        assert data["name"] == "Test"
-        assert data["folder"] == "misc"
-
-    def test_missing_password_field(self):
-        """Row without password should return empty password."""
-        row = {"name": "NoPass", "folder": "misc"}
-        data = _parse_csv_row(row, "generic")
-        assert data["password"] == ""
-
-    def test_missing_name_field(self):
-        """Row without name should return empty name."""
-        row = {"password": "pw", "folder": "misc"}
-        data = _parse_csv_row(row, "generic")
-        assert data["name"] == ""
-
-    def test_special_characters_in_fields(self):
-        """Fields with special chars should pass through unmodified."""
-        row = {
-            "name": "Tëst Ñame™",
-            "password": "p@$$w0rd!<>&;",  # credactor:ignore
-            "folder": "",
-            "username": "user@domain.com",
-        }
-        data = _parse_csv_row(row, "generic")
-        assert data["name"] == "Tëst Ñame™"
-        assert data["password"] == "p@$$w0rd!<>&;"
-
-    def test_bitwarden_empty_folder(self):
-        """Bitwarden rows with empty folder should return empty folder."""
-        row = {
-            "name": "Test",
-            "folder": "",
-            "login_username": "",
-            "login_password": "pw",
-            "login_uri": "",
-            "notes": "",
-            "login_totp": "",
-        }
-        data = _parse_csv_row(row, "bitwarden")
-        assert data["folder"] == ""
 
 
 class TestSanitizeEntryPath:
@@ -362,7 +394,6 @@ class TestSanitizeEntryPath:
 
     def test_removes_traversal(self):
         result = _sanitize_entry_path("../evil", "folder")
-        # Should sanitize ".." to "-"
         assert result is None or ".." not in result
 
     def test_replaces_slashes(self):
@@ -409,179 +440,12 @@ class TestSanitizeEntryPath:
 
 
 # ---------------------------------------------------------------------------
-# Vault encryption roundtrip
-# ---------------------------------------------------------------------------
-
-
-class TestVaultCrypto:
-    """AES-256-GCM vault encryption primitives."""
-
-    def test_key_derivation_deterministic(self):
-        salt = os.urandom(32)
-        k1 = _derive_vault_key(b"test", salt)
-        k2 = _derive_vault_key(b"test", salt)
-        assert k1 == k2
-        assert len(k1) == 32
-
-    def test_key_derivation_different_salts(self):
-        k1 = _derive_vault_key(b"test", os.urandom(32))
-        k2 = _derive_vault_key(b"test", os.urandom(32))
-        assert k1 != k2
-
-    def test_key_derivation_different_passphrases(self):
-        salt = os.urandom(32)
-        k1 = _derive_vault_key(b"pass1", salt)
-        k2 = _derive_vault_key(b"pass2", salt)
-        assert k1 != k2
-
-    def test_encrypt_decrypt_roundtrip_with_aad(self):
-        """Full vault encrypt/decrypt roundtrip with AAD."""
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-        passphrase = b"testpassword"
-        salt = os.urandom(32)
-        nonce = os.urandom(12)
-        plaintext = b"secret data for the vault"
-        aad = VAULT_MAGIC + salt + nonce
-
-        key = _derive_vault_key(passphrase, salt)
-        ciphertext = AESGCM(key).encrypt(nonce, plaintext, aad)
-
-        # Decrypt with same key and AAD
-        key2 = _derive_vault_key(passphrase, salt)
-        result = AESGCM(key2).decrypt(nonce, ciphertext, aad)
-        assert result == plaintext
-
-    def test_wrong_passphrase_fails(self):
-        from cryptography.exceptions import InvalidTag
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-        salt = os.urandom(32)
-        nonce = os.urandom(12)
-        aad = VAULT_MAGIC + salt + nonce
-        key_good = _derive_vault_key(b"correct", salt)
-        key_bad = _derive_vault_key(b"wrong", salt)
-        ciphertext = AESGCM(key_good).encrypt(nonce, b"data", aad)
-
-        with pytest.raises(InvalidTag):
-            AESGCM(key_bad).decrypt(nonce, ciphertext, aad)
-
-    def test_tampered_aad_fails(self):
-        """Tampering with salt/nonce in file header should cause InvalidTag."""
-        from cryptography.exceptions import InvalidTag
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-        salt = os.urandom(32)
-        nonce = os.urandom(12)
-        aad = VAULT_MAGIC + salt + nonce
-        key = _derive_vault_key(b"password", salt)
-        ciphertext = AESGCM(key).encrypt(nonce, b"secret", aad)
-
-        # Tamper with salt in AAD (simulates file header modification)
-        tampered_salt = bytes([salt[0] ^ 0xFF]) + salt[1:]
-        tampered_aad = VAULT_MAGIC + tampered_salt + nonce
-
-        with pytest.raises(InvalidTag):
-            AESGCM(key).decrypt(nonce, ciphertext, tampered_aad)
-
-    def test_vault_file_format_with_aad(self):
-        """Verify vault file structure and decrypt from file with AAD."""
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-        salt = os.urandom(32)
-        nonce = os.urandom(12)
-        aad = VAULT_MAGIC + salt + nonce
-        key = _derive_vault_key(b"pw", salt)
-        ciphertext = AESGCM(key).encrypt(nonce, b"payload", aad)
-
-        # Simulate writing a vault file
-        with tempfile.NamedTemporaryFile(delete=False) as f:
-            f.write(VAULT_MAGIC)
-            f.write(salt)
-            f.write(nonce)
-            f.write(ciphertext)
-            path = f.name
-
-        try:
-            with open(path, "rb") as f:
-                magic = f.read(4)
-                assert magic == VAULT_MAGIC
-                read_salt = f.read(32)
-                read_nonce = f.read(12)
-                read_ct = f.read()
-            assert len(read_salt) == 32
-            assert len(read_nonce) == 12
-            assert read_ct == ciphertext
-
-            # Decrypt from file — reconstruct AAD from file header
-            read_aad = magic + read_salt + read_nonce
-            key2 = _derive_vault_key(b"pw", read_salt)
-            result = AESGCM(key2).decrypt(read_nonce, read_ct, read_aad)
-            assert result == b"payload"
-        finally:
-            os.unlink(path)
-
-    def test_vault_magic_is_pcv2(self):
-        """Verify we're on vault format v2."""
-        assert VAULT_MAGIC == b"PCV2"
-
-    def test_truncated_vault_detected(self):
-        """Truncated vault file should fail validation."""
-        with tempfile.NamedTemporaryFile(delete=False) as f:
-            f.write(VAULT_MAGIC)
-            f.write(os.urandom(10))  # too short for salt(32) + nonce(12)
-            path = f.name
-        try:
-            with open(path, "rb") as f:
-                f.read(4)  # skip magic
-                salt = f.read(32)
-                nonce = f.read(12)
-                ct = f.read()
-            # Should detect truncation
-            assert len(salt) < 32 or len(nonce) < 12 or not ct
-        finally:
-            os.unlink(path)
-
-    def test_wrong_magic_detected(self):
-        """File with wrong magic header should be rejected."""
-        with tempfile.NamedTemporaryFile(delete=False) as f:
-            f.write(b"FAKE")
-            f.write(os.urandom(32 + 12 + 64))
-            path = f.name
-        try:
-            with open(path, "rb") as f:
-                magic = f.read(4)
-            assert magic != VAULT_MAGIC
-        finally:
-            os.unlink(path)
-
-    def test_corrupted_ciphertext_fails(self):
-        """Corrupted ciphertext should raise InvalidTag."""
-        from cryptography.exceptions import InvalidTag
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-        salt = os.urandom(32)
-        nonce = os.urandom(12)
-        aad = VAULT_MAGIC + salt + nonce
-        key = _derive_vault_key(b"password", salt)
-        ciphertext = AESGCM(key).encrypt(nonce, b"secret data", aad)
-
-        # Flip a byte in the ciphertext
-        corrupted = bytearray(ciphertext)
-        corrupted[0] ^= 0xFF
-        corrupted = bytes(corrupted)
-
-        with pytest.raises(InvalidTag):
-            AESGCM(key).decrypt(nonce, corrupted, aad)
-
-
-# ---------------------------------------------------------------------------
-# Symlink exclusion in get_all_entries (A-1 audit finding)
+# Links in the store are not listed
 # ---------------------------------------------------------------------------
 
 
 class TestSymlinkExclusion:
-    """Verify that get_all_entries() skips symlinks and paths escaping the store."""
+    """get_all_entries() skips links and everything behind them."""
 
     def test_symlink_file_excluded(self, tmp_path):
         """A symlinked .gpg file inside the store should be excluded."""
@@ -628,3 +492,320 @@ class TestSymlinkExclusion:
             entries = get_all_entries()
         assert "email/work" in entries
         assert "bank" in entries
+
+
+class TestStoreSourcedNames:
+    """Entries whose names could be mistaken for CLI flags are not enumerated."""
+
+    def test_leading_dash_entry_excluded(self, tmp_path):
+        store = tmp_path / "store"
+        store.mkdir()
+        (store / "-evil.gpg").write_bytes(b"x")
+        (store / "ok.gpg").write_bytes(b"x")
+        with patch.dict("passclip.CONFIG", {"pass_dir": str(store)}):
+            entries = get_all_entries()
+        assert entries == ["ok"]
+
+
+class TestTotp:
+    """RFC 6238 vectors, URI parameter handling, and rejection without leaking seeds."""
+
+    SHA1_SEED = base64.b32encode(b"12345678901234567890").decode("ascii")
+    SHA256_SEED = base64.b32encode(b"12345678901234567890123456789012").decode("ascii")
+    SHA512_SEED = base64.b32encode(
+        b"1234567890123456789012345678901234567890123456789012345678901234"
+    ).decode("ascii")
+
+    @pytest.mark.parametrize(
+        "now,expected_code,expected_left",
+        [
+            (59, "94287082", 1),
+            (1111111109, "07081804", 1),
+            (20000000000, "65353130", 10),
+        ],
+    )
+    def test_rfc6238_sha1_vectors(self, now, expected_code, expected_left):
+        uri = f"otpauth://totp/x?secret={self.SHA1_SEED}&digits=8&period=30&algorithm=SHA1"
+        assert passclip.totp(uri, now) == (expected_code, expected_left)
+
+    def test_rfc6238_sha256_vector(self):
+        uri = f"otpauth://totp/x?secret={self.SHA256_SEED}&digits=8&period=30&algorithm=SHA256"
+        assert passclip.totp(uri, 59) == ("46119246", 1)
+
+    def test_rfc6238_sha512_vector(self):
+        uri = f"otpauth://totp/x?secret={self.SHA512_SEED}&digits=8&period=30&algorithm=SHA512"
+        assert passclip.totp(uri, 59) == ("90693936", 1)
+
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "steam://BASE32SECRET3232",
+            "otpauth://totp/Steam:me?secret=BASE32SECRET3232&issuer=Steam",
+            "otpauth://totp/x?secret=BASE32SECRET3232&digits=5&encoder=steam",
+            "otpauth://steam/x?secret=BASE32SECRET3232",
+        ],
+    )
+    def test_steam(self, uri):
+        assert [passclip.totp(uri, now=t)[0] for t in (0, 30)] == ["2TC8B", "YKKK4"]
+
+    def test_custom_period_and_digits(self):
+        uri = f"otpauth://totp/x?secret={self.SHA1_SEED}&period=60&digits=7"
+        # RFC 4226 appendix D: counter 1 is 1094287082, so 65 // 60 gives 4287082
+        assert passclip.totp(uri, 65) == ("4287082", 55)
+
+    def test_accepts_spaces_lowercase_unpadded_and_80_bit_seed(self):
+        code1, left1 = passclip.totp("jbsw y3dp ehpk 3pxp", 59)
+        code2, left2 = passclip.totp("JBSWY3DPEHPK3PXP", 59)
+        assert (code1, left1) == (code2, left2)
+        assert len(code1) == 6 and code1.isdigit()
+        assert left1 == 1
+        # Unpadded 26-char seed
+        code3, _ = passclip.totp("JBSWY3DPEHPK3PXPJBSWY3DPEH", 59)
+        assert len(code3) == 6 and code3.isdigit()
+
+    @pytest.mark.parametrize(
+        "bad_uri,seed_fragment",
+        [
+            ("otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP&counter=1", "JBSWY3DPEHPK3PXP"),
+            ("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period=0", "JBSWY3DPEHPK3PXP"),
+            ("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period=301", "JBSWY3DPEHPK3PXP"),
+            ("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period=abc", "JBSWY3DPEHPK3PXP"),
+            ("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=5", "JBSWY3DPEHPK3PXP"),
+            ("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=9", "JBSWY3DPEHPK3PXP"),
+            ("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&algorithm=MD5", "JBSWY3DPEHPK3PXP"),
+            ("otpauth://totp/x?issuer=Acme", "Acme"),
+            ("NOT-VALID-BASE32!!", "NOT-VALID-BASE32"),
+            ("otpauth://totp/x?secret=%20", "%20"),
+        ],
+    )
+    def test_rejects_invalid_inputs_without_leaking_seed(self, bad_uri, seed_fragment):
+        with pytest.raises(ValueError) as exc:
+            passclip.totp(bad_uri, 59)
+        msg = str(exc.value)
+        assert msg
+        assert seed_fragment not in msg
+
+
+@pytest.mark.parametrize("stored", ["JBSWY3DPEHPK", "otpauth://totp/x?secret=JBSWY3DPEHPK"])
+def test_short_secret_that_a_website_gave_still_works(stored):
+    code, _ = passclip.totp(stored, 59)
+    assert len(code) == 6
+    # Typed without its address it is more likely to be incomplete.
+    assert (passclip._validate_otp_secret(stored) is None) is stored.startswith("otpauth")
+
+
+@pytest.mark.parametrize("place", ["otpauth: ", "", "site: "])
+@pytest.mark.parametrize("key", ["api-key-1", "deadbeef", "abcdefghijklmnop"])
+def test_an_api_key_does_not_hide_the_code(place, key):
+    uri = "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP"
+    data = passclip.parse_entry(f"pw\nsecret: {key}\n{place}{uri}\n")
+    assert passclip._extract_otp_secret(data) == uri
+
+
+@pytest.mark.parametrize("value,found", [("deadbeef", "deadbeef"), ("api-key-1", None)])
+def test_a_secret_alone_counts_only_if_codes_come_from_it(value, found):
+    assert passclip._extract_otp_secret({"password": "pw", "secret": value}) == found
+
+
+def test_empty_secret_gives_no_code():
+    with pytest.raises(ValueError, match="empty"):
+        passclip.totp("  ")
+
+
+class TestOutputAndClean:
+    """out(), say(), colour gating, and clean() control/bidi replacement."""
+
+    def test_out_writes_plain_line_to_stdout(self, capsys):
+        passclip.out("hello")
+        captured = capsys.readouterr()
+        assert captured.out == "hello\n"
+        assert captured.err == ""
+
+    def test_say_writes_to_stderr_and_only_colours_tty_without_no_color(self, monkeypatch):
+        class FakeStream:
+            def __init__(self, tty):
+                self._tty = tty
+                self.parts = []
+
+            def isatty(self):
+                return self._tty
+
+            def write(self, s):
+                self.parts.append(s)
+
+        monkeypatch.delenv("NO_COLOR", raising=False)
+        tty_err = FakeStream(True)
+        monkeypatch.setattr("passclip.sys.stderr", tty_err)
+        passclip.say("alert", "red")
+        assert "".join(tty_err.parts) == "\033[31malert\033[0m\n"
+
+        pipe_err = FakeStream(False)
+        monkeypatch.setattr("passclip.sys.stderr", pipe_err)
+        passclip.say("alert", "red")
+        assert "".join(pipe_err.parts) == "alert\n"
+
+        monkeypatch.setenv("NO_COLOR", "1")
+        tty_no_color = FakeStream(True)
+        monkeypatch.setattr("passclip.sys.stderr", tty_no_color)
+        passclip.say("alert", "red")
+        assert "".join(tty_no_color.parts) == "alert\n"
+
+        monkeypatch.setenv("NO_COLOR", "")
+        tty_empty_no_color = FakeStream(True)
+        monkeypatch.setattr("passclip.sys.stderr", tty_empty_no_color)
+        passclip.say("alert", "red")
+        assert "".join(tty_empty_no_color.parts) == "alert\n"
+
+    def test_clean_replaces_c0_del_c1_and_bidi_controls(self):
+        controls = (
+            [chr(c) for c in range(0x00, 0x20)]
+            + ["\x7f"]
+            + [chr(c) for c in range(0x80, 0xA0)]
+            + [
+                "\u061c",
+                "\u200e",
+                "\u200f",
+                "\u202a",
+                "\u202b",
+                "\u202c",
+                "\u202d",
+                "\u202e",
+                "\u2066",
+                "\u2067",
+                "\u2068",
+                "\u2069",
+            ]
+        )
+        for ch in controls:
+            assert passclip.clean(f"a{ch}b") == "a\ufffdb", f"failed to clean U+{ord(ch):04X}"
+        assert passclip.clean("normal pässwörd 日本語 []") == "normal pässwörd 日本語 []"
+
+
+class TestFindMatches:
+    """Matching rules: exact full name, exact last part, then all words contained."""
+
+    def test_rule1_exact_full_name_wins_over_substrings(self):
+        entries = ["web/git", "web/github", "work/web/git-backup"]
+        assert passclip.find_matches(["web/git"], entries) == ["web/git"]
+
+    def test_rule1_exact_case_beats_case_folded_exact(self):
+        entries = ["Web/GitHub", "web/github", "web/github-work"]
+        assert passclip.find_matches(["web/github"], entries) == ["web/github"]
+        assert passclip.find_matches(["Web/GitHub"], entries) == ["Web/GitHub"]
+
+    def test_rule1_case_insensitive_exact_wins_when_unique(self):
+        entries = ["Web/GitHub", "web/github-work"]
+        assert passclip.find_matches(["web/github"], entries) == ["Web/GitHub"]
+
+    def test_rule1_ambiguous_case_insensitive_exact_falls_through(self):
+        entries = ["Web/GitHub", "web/github", "web/github-old"]
+        assert passclip.find_matches(["WEB/GITHUB"], entries) == [
+            "Web/GitHub",
+            "web/github",
+            "web/github-old",
+        ]
+
+    def test_rule2_exact_last_part_wins_when_unique(self):
+        entries = ["web/github", "web/github-work", "other/mygithub"]
+        assert passclip.find_matches(["github"], entries) == ["web/github"]
+        assert passclip.find_matches(["GITHUB"], entries) == ["web/github"]
+
+    def test_rule2_multiple_exact_last_parts_fall_through_to_rule3(self):
+        entries = ["web/github-old", "work/github", "web/github"]
+        assert passclip.find_matches(["github"], entries) == [
+            "web/github",
+            "work/github",
+            "web/github-old",
+        ]
+
+    def test_rule1_beats_rule2(self):
+        entries = ["github", "web/github", "work/github-ci"]
+        assert passclip.find_matches(["github"], entries) == ["github"]
+
+    def test_rule3_several_words_any_order_shortest_then_alphabetical(self):
+        entries = [
+            "work/web/github-enterprise",
+            "work/git-b",
+            "work/git-a",
+            "personal/github",
+            "work/git",
+        ]
+        assert passclip.find_matches(["git", "work"], entries) == [
+            "work/git",
+            "work/git-a",
+            "work/git-b",
+            "work/web/github-enterprise",
+        ]
+        assert passclip.find_matches(["WORK", "GIT"], entries) == [
+            "work/git",
+            "work/git-a",
+            "work/git-b",
+            "work/web/github-enterprise",
+        ]
+
+    def test_no_match_returns_empty_list(self):
+        entries = ["web/github", "web/gmail"]
+        assert passclip.find_matches(["gitlab"], entries) == []
+        assert passclip.find_matches(["web", "gitlab"], entries) == []
+
+
+class TestAskCheck:
+    """ask(..., check=...) warns in yellow and repeats until valid."""
+
+    def test_warns_cleans_and_repeats_until_valid(self, terminal, capsys):
+        answers = iter(["bad", "good"])
+        with patch("passclip._read_line", side_effect=lambda *_a: next(answers)):
+            got = passclip.ask("Value", check=lambda v: None if v == "good" else "bad\x1b[31m!")
+        assert got == "good"
+        assert passclip._ERROR_SEEN is False
+        err = capsys.readouterr().err
+        assert "bad\ufffd[31m!" in err
+        assert "\x1b" not in err
+
+    @pytest.mark.parametrize("default", ["", "fallback"])
+    def test_empty_with_default_skips_check(self, terminal, default):
+        called = []
+        with patch("passclip._read_line", side_effect=[""]):
+            got = passclip.ask("Value", default=default, check=lambda v: called.append(v) or "no")
+        assert got == default
+        assert called == []
+
+    def test_empty_without_default_is_checked(self, terminal, capsys):
+        answers = iter(["", "ok"])
+        with patch("passclip._read_line", side_effect=lambda *_a: next(answers)):
+            got = passclip.ask("Value", check=lambda v: None if v else "cannot be empty")
+        assert got == "ok"
+        assert "cannot be empty" in capsys.readouterr().err
+        assert passclip._ERROR_SEEN is False
+
+    def test_secret_passes_secret_flag_and_checks(self, terminal, capsys):
+        seen = []
+        answers = iter(["wrong-secret", "right-secret"])
+
+        def read_line(label, secret):
+            seen.append((label, secret))
+            return next(answers)
+
+        with patch("passclip._read_line", side_effect=read_line):
+            got = passclip.ask(
+                "Secret",
+                secret=True,
+                check=lambda v: None if v == "right-secret" else "Try again.",
+            )
+        assert got == "right-secret"
+        assert seen == [("Secret: ", True), ("Secret: ", True)]
+        err = capsys.readouterr().err
+        assert "Try again." in err
+        assert "wrong-secret" not in err
+
+    def test_without_terminal_exits_2_without_calling_check(self, capsys):
+        called = []
+        with (
+            patch("passclip._read_line") as read_line,
+            pytest.raises(SystemExit) as exc,
+        ):
+            passclip.ask("Value", "Pass --flag.", check=lambda v: called.append(v) or "no")
+        assert exc.value.code == 2
+        read_line.assert_not_called()
+        assert called == []
+        assert "Pass --flag." in capsys.readouterr().err
