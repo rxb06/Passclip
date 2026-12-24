@@ -16,7 +16,7 @@ pip>=26.2
 # holes out when requirements-ci.txt is made again:
 # filelock (via cachecontrol[filecache] for pip-audit): every advisory open
 # against 4.2.4 is fixed by 4.3.0 (e.g. GHSA-22wc-j8c9-7gxg, GHSA-386w-3w6q-9c53)
-filelock>=4.3.0
+filelock>=4.7.0
 # certifi: GHSA-6q48-6c7w-9gw2, emSign roots with compromised intermediates
 certifi>=2026.10.18
 # msgpack (via cachecontrol): GHSA-j586-36cw-2gc2, fixed in 1.2.3
