@@ -47,7 +47,7 @@ dependencies = []
 clipboard = []
 otp = []
 all = []
-dev = ["pytest>=9.0", "ruff>=0.17"]  # CI uses the exact versions in requirements-ci.txt
+dev = ["pytest>=9.0", "ruff>=0.17.8"]  # CI uses the exact versions in requirements-ci.txt
 
 [project.scripts]
 passclip = "passclip:main"
