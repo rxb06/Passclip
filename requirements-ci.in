@@ -2,7 +2,7 @@
 # Regenerate: pip-compile --allow-unsafe --generate-hashes --output-file=requirements-ci.txt requirements-ci.in
 build
 pytest>=9.0
-ruff>=0.17
+ruff>=0.17.8
 credactor>=2.7.5
 # Build backend, pinned with a hash, so that `python -m build --no-isolation` does not
 # download an unchecked setuptools for a release
