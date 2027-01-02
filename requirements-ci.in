@@ -3,7 +3,7 @@
 build
 pytest>=9.0
 ruff>=0.17
-credactor>=2.7.5
+credactor>=2.8.0
 # Build backend, pinned with a hash, so that `python -m build --no-isolation` does not
 # download an unchecked setuptools for a release
 setuptools>=84.1.0  # GHSA-xmj3-9gf7-h52w affects everything below 84.1.0
