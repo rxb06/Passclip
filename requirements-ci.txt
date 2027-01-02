@@ -198,9 +198,9 @@ charset-normalizer==3.5.3 \
     --hash=sha256:fcb17f1d40c38912a2cdb56ea47aadac3527cd0b06fe24f3a0c4896febbea063 \
     --hash=sha256:fd0341b9dea133d187d7c5a2cd7e21ae6449a7b68ea8c2454f9cf77def11ec1b
     # via requests
-credactor==2.7.5 \
-    --hash=sha256:16b13bdc442aac62b7eb1648817d1f95a750d7ef35b91397e0c8db37cc534ba7 \
-    --hash=sha256:55c2c90e7fa1aab853290cbfcec1f3da444dfdddfec6786aa2704e37658ccb3e
+credactor==2.8.0 \
+    --hash=sha256:786164f69244cb775f5157f22a66867e2faab57ba71950e08af1da4c25eae823 \
+    --hash=sha256:fde8fb301432212fd406286627640acc365db26d6edf9901129fcd785bb3aaea
     # via -r requirements-ci.in
 cyclonedx-python-lib==11.14.0 \
     --hash=sha256:c0ead422aba6888b749fa167e05fb08914d08eca54e68790099efd68637263f6 \
